@@ -1,0 +1,49 @@
+{
+  "presetId": "custom_school_demo",
+  "name": "自定义示例：北湖小学平面图",
+  "width": 8,
+  "height": 6,
+  "terrainSpecs": {
+    "playground": {
+      "pod": 0.85,
+      "hiding": 0.08,
+      "search_min": 2.0
+    },
+    "corridor": {
+      "pod": 0.6,
+      "hiding": 0.3,
+      "search_min": 3.5
+    },
+    "cafeteria": {
+      "pod": 0.5,
+      "hiding": 0.45,
+      "search_min": 4.5
+    },
+    "shrub": {
+      "pod": 0.3,
+      "hiding": 0.85,
+      "search_min": 6.5
+    }
+  },
+  "terrain": [
+    ["shrub", "shrub", "corridor", "playground", "playground", "corridor", "shrub", "shrub"],
+    ["shrub", "corridor", "corridor", "playground", "playground", "corridor", "corridor", "shrub"],
+    ["corridor", "corridor", "playground", "playground", "playground", "corridor", "cafeteria", "cafeteria"],
+    ["corridor", "playground", "playground", "playground", "playground", "corridor", "cafeteria", "cafeteria"],
+    ["corridor", "corridor", "corridor", "corridor", "corridor", "corridor", "corridor", "corridor"],
+    ["shrub", "shrub", "shrub", "shrub", "corridor", "corridor", "shrub", "shrub"]
+  ],
+  "foodSources": [
+    { "x": 6, "y": 2, "strength": 1.2 },
+    { "x": 7, "y": 3, "strength": 0.9 }
+  ],
+  "initialSighting": { "x": 3, "y": 3 },
+  "observationCandidates": [
+    { "x": 3, "y": 3 },
+    { "x": 6, "y": 2 }
+  ],
+  "numVolunteers": 3,
+  "betaHide": 2.0,
+  "betaFood": 1.5,
+  "catStayBias": 0.8
+}

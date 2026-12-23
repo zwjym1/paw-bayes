@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>PawBayes · 寻猫选址后验工作台</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-name">PAW BAYES</span>
+          <span class="brand-sub">寻猫选址后验工作台</span>
+        </div>
+        <div class="topbar-meta" id="header-meta"></div>
+      </header>
+
+      <main class="layout">
+        <aside class="panel panel-left">
+          <section class="block">
+            <h2 class="block-title">场景预设</h2>
+            <div id="preset-list" class="preset-list"></div>
+          </section>
+
+          <section class="block">
+            <h2 class="block-title">导入自定义地形</h2>
+            <div class="custom-import">
+              <label class="custom-file-label" for="custom-file">选择本地 JSON</label>
+              <input
+                type="file"
+                id="custom-file"
+                class="custom-file"
+                accept=".json,application/json"
+              />
+              <textarea
+                id="custom-json"
+                class="custom-json"
+                rows="5"
+                placeholder="或直接粘贴单个预设 JSON（terrain / terrainSpecs / foodSources 等）"
+                aria-label="自定义场景 JSON"
+              ></textarea>
+              <div class="custom-actions">
+                <button type="button" id="custom-import" class="btn btn-primary">
+                  导入自定义场景
+                </button>
+              </div>
+              <div
+                id="custom-feedback"
+                class="obs-feedback custom-feedback"
+                role="status"
+                aria-live="polite"
+              ></div>
+            </div>
+          </section>
+
+          <section class="block">
+            <h2 class="block-title">自然语言观测</h2>
+            <form id="obs-form" class="obs-form" autocomplete="off">
+              <textarea
+                id="obs-input"
+                class="obs-input"
+                rows="2"
+                placeholder="如：东侧昨晚来了三只 / 北门投喂点这周没人"
+                aria-label="自然语言观测"
+              ></textarea>
+              <div class="obs-actions">
+                <button type="submit" id="obs-submit" class="btn btn-primary">提交观测</button>
+                <button type="button" id="obs-reset" class="btn">清空观测</button>
+              </div>
+              <div id="obs-feedback" class="obs-feedback" role="status" aria-live="polite"></div>
+            </form>
+            <div class="examples" id="obs-examples"></div>
+            <div class="obs-log" id="obs-log"></div>
+          </section>
+        </aside>
+
+        <section class="panel panel-center">
+          <div class="grid-head">
+            <h2 class="block-title" id="grid-title">10×10 地形 × 势场 × Top-N 排名</h2>
+            <div class="legend" id="grid-legend"></div>
+          </div>
+          <div id="terrain-grid" class="terrain-grid" aria-label="10×10 地形网格"></div>
+          <div class="grid-foot" id="grid-foot"></div>
+        </section>
+
+        <aside class="panel panel-right">
+          <section class="block">
+            <h2 class="block-title">后验期望 Top-N</h2>
+            <div id="topn-list" class="topn-list"></div>
+          </section>
+
+          <section class="block checks">
+            <h2 class="block-title">归一化与先验校验</h2>
+            <div class="check-row">
+              <span>Σ 后验均值</span>
+              <strong id="norm-sum">—</strong>
+            </div>
+            <div class="check-row">
+              <span>归一化校验（应恒为 1）</span>
+              <strong id="norm-status">—</strong>
+            </div>
+            <div class="check-row">
+              <span>累计观测计数</span>
+              <strong id="obs-total">—</strong>
+            </div>
+            <div class="check-row">
+              <span>Σ α（后验）</span>
+              <strong id="alpha-total">—</strong>
+            </div>
+            <div class="hint" id="zero-hint"></div>
+          </section>
+
+          <section class="block benchmark">
+            <h2 class="block-title">基准对照（verifiedBenchmarks）</h2>
+            <div id="benchmark-compare" class="benchmark-compare"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

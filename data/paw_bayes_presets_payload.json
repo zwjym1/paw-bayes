@@ -1,0 +1,519 @@
+{
+  "project": "paw_bayes",
+  "kernel": "kernel_a",
+  "simulationConfig": {
+    "terrainSpecs": {
+      "playground": {
+        "pod": 0.9,
+        "hiding": 0.05,
+        "search_min": 2.0
+      },
+      "corridor": {
+        "pod": 0.65,
+        "hiding": 0.35,
+        "search_min": 4.0
+      },
+      "cafeteria": {
+        "pod": 0.55,
+        "hiding": 0.45,
+        "search_min": 5.0
+      },
+      "shrub": {
+        "pod": 0.35,
+        "hiding": 0.9,
+        "search_min": 7.0
+      }
+    },
+    "walkMinPerCell": 1.0,
+    "stepMinutes": 10.0,
+    "horizonMin": 180.0,
+    "preSearchDriftTicks": 3,
+    "mcTrials": 500,
+    "mcSeed": 20260402,
+    "trialSeedFormula": "mcSeed + trialIdx * 17 + 1"
+  },
+  "presets": [
+    {
+      "presetId": "preset_1",
+      "name": "校园综合地形标准走失",
+      "width": 10,
+      "height": 10,
+      "terrain": [
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ]
+      ],
+      "foodSources": [
+        {
+          "x": 7,
+          "y": 4,
+          "strength": 1.0
+        },
+        {
+          "x": 8,
+          "y": 5,
+          "strength": 0.9
+        }
+      ],
+      "initialSighting": {
+        "x": 3,
+        "y": 4
+      },
+      "numVolunteers": 4,
+      "betaHide": 2.4,
+      "betaFood": 1.4,
+      "catStayBias": 0.7
+    },
+    {
+      "presetId": "preset_2",
+      "name": "雨夜灌木车库高隐蔽走失",
+      "width": 10,
+      "height": 10,
+      "terrain": [
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ]
+      ],
+      "foodSources": [
+        {
+          "x": 7,
+          "y": 4,
+          "strength": 0.5
+        }
+      ],
+      "initialSighting": {
+        "x": 4,
+        "y": 5
+      },
+      "numVolunteers": 3,
+      "betaHide": 3.6,
+      "betaFood": 0.6,
+      "catStayBias": 1.1
+    },
+    {
+      "presetId": "preset_3",
+      "name": "食堂投喂点强势场多点扩散",
+      "width": 10,
+      "height": 10,
+      "terrain": [
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "playground",
+          "playground",
+          "playground",
+          "playground",
+          "corridor",
+          "corridor",
+          "cafeteria",
+          "cafeteria",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ],
+        [
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "corridor",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub",
+          "shrub"
+        ]
+      ],
+      "foodSources": [
+        {
+          "x": 7,
+          "y": 4,
+          "strength": 1.6
+        },
+        {
+          "x": 8,
+          "y": 4,
+          "strength": 1.6
+        },
+        {
+          "x": 8,
+          "y": 5,
+          "strength": 1.4
+        }
+      ],
+      "initialSighting": {
+        "x": 1,
+        "y": 7
+      },
+      "numVolunteers": 5,
+      "betaHide": 1.8,
+      "betaFood": 2.8,
+      "catStayBias": 0.4
+    }
+  ],
+  "verifiedBenchmarks": [
+    {
+      "preset_id": "preset_1",
+      "name": "校园综合地形标准走失",
+      "k_volunteers": 4,
+      "base_mean_min": 55.79,
+      "ours_mean_min": 38.78,
+      "time_reduction_pct": 30.49,
+      "base_3h_rate_pct": 80.0,
+      "ours_3h_rate_pct": 88.6,
+      "rate_lift_pp": 8.6,
+      "step_ms": 0.031
+    },
+    {
+      "preset_id": "preset_2",
+      "name": "雨夜灌木车库高隐蔽走失",
+      "k_volunteers": 3,
+      "base_mean_min": 86.18,
+      "ours_mean_min": 49.88,
+      "time_reduction_pct": 42.11,
+      "base_3h_rate_pct": 62.6,
+      "ours_3h_rate_pct": 86.8,
+      "rate_lift_pp": 24.2,
+      "step_ms": 0.024
+    },
+    {
+      "preset_id": "preset_3",
+      "name": "食堂投喂点强势场多点扩散",
+      "k_volunteers": 5,
+      "base_mean_min": 65.69,
+      "ours_mean_min": 28.88,
+      "time_reduction_pct": 56.03,
+      "base_3h_rate_pct": 75.8,
+      "ours_3h_rate_pct": 97.4,
+      "rate_lift_pp": 21.6,
+      "step_ms": 0.023
+    }
+  ]
+}
