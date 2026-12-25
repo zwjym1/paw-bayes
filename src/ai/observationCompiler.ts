@@ -68,11 +68,18 @@ const DIRECTION_PATTERNS: ReadonlyArray<{ direction: Direction; pattern: RegExp 
   { direction: 'center', pattern: /中间|中心|中央|中部|正中/g },
 ];
 
+/**
+ * 纯校园室外寻猫词典（仅校园室外语境，不收录任何室内居家措辞）。
+ * corridor 统一吸收「连廊 / 车棚 / 宿舍楼下 / 架空层」等校园室外过渡空间。
+ */
 const TERRAIN_PATTERNS: ReadonlyArray<{ terrain: TerrainType; pattern: RegExp }> = [
   { terrain: 'playground', pattern: /操场|运动场|球场|playground/gi },
-  { terrain: 'corridor', pattern: /走廊|过道|通道|corridor/gi },
-  { terrain: 'cafeteria', pattern: /食堂|餐厅|饭堂|cafeteria/gi },
-  { terrain: 'shrub', pattern: /灌木丛?|草丛|树丛|绿化带|shrub/gi },
+  {
+    terrain: 'corridor',
+    pattern: /连廊|走廊|过道|通道|车棚|自行车棚|架空层|宿舍楼下|宿舍楼|corridor/gi,
+  },
+  { terrain: 'cafeteria', pattern: /食堂|餐厅|饭堂|食堂后门|垃圾站|cafeteria/gi },
+  { terrain: 'shrub', pattern: /灌木丛?|灌木带|草丛|树丛|绿化带|shrub/gi },
 ];
 
 const TIME_PATTERNS: ReadonlyArray<{ timeWindow: TimeWindow; pattern: RegExp }> = [
@@ -97,7 +104,7 @@ const NEGATIVE_COUNT_PATTERN =
   /(?:^|[^\d])(?:[-－−]|负)\s*(\d+|[零〇一二两三四五六七八九十百]+)\s*(?:只|条|个|位|次|群|匹)/;
 
 const POSITIVE_SIGHTING_PATTERN =
-  /来了|出现|看到|看见|发现|见到|有猫|有流浪猫|路过|出没|聚集|蹲着|待在/;
+  /来了|出现|看到|看见|发现|见到|有猫|有流浪猫|路过|出没|聚集|蹲着|待在|听到(?:猫叫|叫声|喵叫|喵声|喵)/;
 
 const CELL_ID_PATTERN = /cell_(\d+)_(\d+)/i;
 const COORD_PATTERN = /(?:x\s*[=:：]\s*)?(\d+)\s*[,，]\s*(?:y\s*[=:：]\s*)?(\d+)/i;
@@ -266,10 +273,11 @@ export function compileObservationsLocally(texts: readonly string[]): CompiledOb
 /* -------------------------------------------------------------------------- */
 
 const OBSERVATION_SYSTEM_PROMPT = [
-  '你是 PawBayes 的观测编译助手。',
+  '你是 PawBayes 的观测编译助手，场景限定为校园室外寻猫（食堂后门、宿舍楼下、灌木带、车棚连廊、操场、投喂点）。',
   '把一条关于流浪猫的中文或英文观测描述转换为严格 JSON 对象，不要输出 markdown 代码块或解释。',
   'JSON 结构: {"target":{"kind":"site|region|feeding_point|unknown","siteId":"cell_x_y 或 null","direction":"north|south|east|west|northeast|northwest|southeast|southwest|center|unknown","terrain":"playground|corridor|cafeteria|shrub 或 null","label":"地点短语或 null"},"count":数字或null,"timeWindow":"last_night|yesterday|today|tonight|this_morning|this_week|last_week|recent|unknown","negated":布尔,"confidence":0到1的数字}',
-  '规则: 没出现/没人/未见 => count=0 且 negated=true；只写地点与时间时 count=null。',
+  '规则: 没出现/没人/未见 => count=0 且 negated=true；只写地点与时间时 count=null；',
+  '地点只按校园室外语境理解，禁止输出任何室内居家措辞。',
 ].join('\n');
 
 export function buildObservationPrompt(text: string): string {

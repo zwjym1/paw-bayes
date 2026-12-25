@@ -1,148 +1,213 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, type Page } from '@playwright/test';
+import { createServer } from 'vite';
+import type {} from '../src/main';
 
-import { chromium, type Page } from "@playwright/test";
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = path.join(root, "verify_shots");
-
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = path.join(root, 'verify_shots');
 const PORT = 4184;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-
 const VIEWPORTS = [
-  { name: "1920x1080", width: 1920, height: 1080 },
-  { name: "1440x900", width: 1440, height: 900 },
-] as const;
+  { width: 1280, height: 720 },
+  { width: 1440, height: 900 },
+];
 
-function startServer(): ChildProcess {
-  return spawn(
-    "npx",
-    ["vite", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"],
-    { cwd: root, shell: true, stdio: "ignore" },
-  );
-}
-
-function stopServer(child: ChildProcess): void {
-  if (!child.pid) {
-    return;
-  }
-  if (process.platform === "win32") {
-    try {
-      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-      });
-    } catch {
-      // 进程可能已退出
-    }
-  } else {
-    child.kill("SIGTERM");
-  }
-}
-
-async function waitForServer(timeoutMs = 30_000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const response = await fetch(BASE_URL);
-      if (response.ok) {
-        return;
-      }
-    } catch {
-      // 服务尚未就绪
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`Vite dev server not ready at ${BASE_URL}`);
-}
-
-async function settle(page: Page, extraMs = 300): Promise<void> {
+async function settle(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    await document.fonts?.ready;
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    });
+    await document.fonts.ready;
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   });
-  await page.waitForTimeout(extraMs);
 }
+const snapshot = (page: Page) => page.evaluate(() => window.__pawBayes!.getSnapshot());
+const projectCell = (page: Page, x: number, y: number) =>
+  page.evaluate(([gx, gy]) => window.__pawBayes!.projectCell(gx, gy), [x, y]);
 
-async function captureViewport(
-  browser: Awaited<ReturnType<typeof chromium.launch>>,
-  viewport: (typeof VIEWPORTS)[number],
-): Promise<string[]> {
-  const written: string[] = [];
-  const context = await browser.newContext({
-    viewport: { width: viewport.width, height: viewport.height },
-    deviceScaleFactor: 1,
-  });
+async function captureViewport(browser: Awaited<ReturnType<typeof chromium.launch>>, viewport: typeof VIEWPORTS[number]) {
+  const name = `${viewport.width}x${viewport.height}`;
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, permissions: ['clipboard-read','clipboard-write'] });
   const page = await context.newPage();
-  await page.goto(BASE_URL);
-  await page.locator("#topn-list .topn-row").first().waitFor();
-  await page.waitForFunction(
-    () => document.querySelector("#alpha-total")?.textContent === "20.0000",
-  );
-  await settle(page);
-
-  const shot = async (stage: string): Promise<void> => {
-    const file = `${stage}-${viewport.name}.png`;
-    await page.screenshot({ path: path.join(outDir, file) });
-    written.push(file);
+  await page.addInitScript(() => {
+    try { localStorage.setItem('paw-bayes.onboarding-guide.v1', '1'); } catch { /* ignore */ }
+  });
+  const errors: string[] = [];
+  const check = (ok: boolean, message: string) => { if (!ok) errors.push(`${name}: ${message}`); };
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`); });
+  page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
+  const click = (selector: string) => page.locator(selector).click();
+  const shot = async (stage: string) => {
+    await settle(page);
+    const file = `${stage}-${name}.png`;
+    await page.screenshot({path: path.join(outDir, file)});
+    console.log(`  ${file}`);
   };
-
-  // 阶段 1：地形与势场（preset_1 初始状态，零观测）
-  await shot("01_terrain-potential");
-
-  // 阶段 2：Top-N 后验排名（preset_3 强势场多点扩散）
-  await page.locator('.preset-btn[data-preset-id="preset_3"]').click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".preset-btn.is-active")?.getAttribute("data-preset-id") ===
-      "preset_3",
-  );
+  await page.goto(BASE_URL);
+  await page.waitForFunction(() => Boolean(window.__pawBayes));
   await settle(page);
-  await shot("02_topn-posterior");
-
-  // 阶段 3：观测更新后（回到 preset_1 提交“东侧昨晚来了三只”）
-  await page.locator('.preset-btn[data-preset-id="preset_1"]').click();
-  await page.locator("#obs-input").fill("东侧昨晚来了三只");
-  await page.locator("#obs-submit").click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector("#obs-total")?.textContent === "3.00" &&
-      document.querySelector("#alpha-total")?.textContent === "23.0000",
-  );
-  await settle(page);
-  await shot("03_observation-updated");
-
+  const layout = await page.evaluate(() => {
+    const rect = document.querySelector('#scene-canvas')!.getBoundingClientRect();
+    const list = document.querySelector('#task-list')!;
+    return {
+      scroll: document.documentElement.scrollWidth > innerWidth + 1 || document.documentElement.scrollHeight > innerHeight + 1,
+      ratio: rect.width * rect.height / (innerWidth * innerHeight),
+      clipped: list.scrollHeight > list.clientHeight + 1,
+      math: /后验|先验|概率|置信|势场|Dirichlet|命中率/.test(document.body.innerText),
+    };
+  });
+  check(!layout.scroll && layout.ratio >= .85 && !layout.clipped && !layout.math, `初始布局异常：${JSON.stringify(layout)}`);
+  const before = await snapshot(page);
+  check(before.mode === 'command' && before.cards.length === 3 && before.volunteerCount === 3, '默认模式与人数');
+  await shot('01_diorama-initial');
+  await click('#drawer-toggle');
+  check(!await page.locator('#drawer').isVisible(), '收起抽屉');
+  await click('#drawer-toggle');
+  await click('summary');
+  await click('[data-count="5"]');
+  check((await page.locator('.task').count()) === 5, '人数调至 5 人');
+  await page.locator('[data-slot="5"]').hover();
+  await click('[data-count="3"]');
+  await click('[data-pin="sight"]');
+  const point = await projectCell(page, 3, 4);
+  await page.mouse.click(point.x, point.y);
+  const afterPin = await snapshot(page);
+  check(afterPin.totalObservations === before.totalObservations + 1, '目击落点未被接收');
+  const feed = await page.locator('[data-pin="feed"]').boundingBox();
+  if (!feed) throw new Error('缺少投喂点图钉');
+  const drag = await projectCell(page, 6, 4);
+  await page.mouse.move(feed.x + feed.width/2, feed.y + feed.height/2);
+  await page.mouse.down();
+  await page.mouse.move(drag.x, drag.y, { steps: 8 });
+  await page.mouse.up();
+  const afterDrag = await snapshot(page);
+  check(afterDrag.totalObservations === afterPin.totalObservations + 2, '拖放投喂点未生效');
+  await shot('02_pin-drop');
+  await click('summary');
+  for (const text of ['东侧食堂昨晚来了三只','刚在车棚听见叫声']) {
+    await page.locator('#nlp-input').fill(text);
+    await click('#nlp-submit');
+  }
+  const afterNlp = await snapshot(page);
+  check(Math.abs(afterNlp.totalObservations - afterDrag.totalObservations - 4) < 1e-8, '自然语言线索未更新');
+  for (const chip of await page.locator('.nlp-chip').all()) await chip.click();
+  const beforeExclude = await snapshot(page);
+  check(Math.abs(beforeExclude.totalObservations - afterNlp.totalObservations - 4) < 1e-8, '快捷线索有遗漏');
+  await shot('03_nlp-update');
+  await click('[data-empty="1"]');
+  const afterExclude = await snapshot(page);
+  const cleared = beforeExclude.cards[0];
+  check(afterExclude.excluded.includes(cleared.siteId) && afterExclude.cards.every(c => c.siteId !== cleared.siteId), '销项未重排');
+  check(afterExclude.topN[0].siteId !== beforeExclude.topN[0].siteId, '原首选格未重排');
+  await click('#copy-dispatch');
+  await page.getByText('已复制第 1 轮分兵指令，可直接粘贴到微信群。').waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  check(copied.includes('寻猫第 1 轮分兵') && copied.includes(`已排除：${cleared.landmarkTitle}`) &&
+    afterExclude.cards.every(card => copied.includes(`${card.volunteerLabel}：去【${card.landmarkTitle}】`) && copied.includes(card.searchTip)), '剪贴板与分兵卡不一致');
+  await shot('04_mine-exclude');
+  await click('#xray-toggle');
+  const drawerText = await page.locator('#xray-drawer').innerText();
+  for (const needle of ['Top-10','后验均值','95% CI','Dirichlet','势场权重','校园漏水排查','户外应急搜救','园区设备巡检','verifiedBenchmarks','挂起','容差','3/21','180 分钟','空搜','→']) {
+    check(drawerText.includes(needle), `透视抽屉缺少 ${needle}`);
+  }
+  check(await page.locator('#xray-top10 .ci i').count() === 10, '误差条数量不足');
+  await shot('05_xray-drawer');
+  await click('#xray-close');
+  await page.keyboard.press('t');
+  check((await snapshot(page)).modes.radar, '快捷键未切换雷达');
+  await click('#drawer-toggle');
+  await shot('06_thermal-radar');
+  await page.keyboard.press('t');
+  check(!(await snapshot(page)).modes.radar, '快捷键未关闭雷达');
+  await click('[data-mode="race"]');
+  await click('#speed-btn');
+  check((await snapshot(page)).raceSpeed === 1, '未切换到 1 倍速');
+  await click('#speed-btn');
+  check((await snapshot(page)).raceSpeed === 2, '未切换到 2 倍速');
+  const timer = page.evaluate(() => new Promise<number>(resolve => {
+    document.querySelector('#race-main-btn')!.addEventListener('click', () => {
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector<HTMLElement>('#scorecard')!.hidden) {
+          observer.disconnect();
+          resolve(performance.now() - start);
+        }
+      });
+      observer.observe(document.querySelector('#scorecard')!, { attributes:true });
+    }, {once:true});
+  }));
+  await click('#race-main-btn');
+  await page.waitForFunction(() => window.__pawBayes!.getSnapshot().raceElapsed > 3);
+  await shot('07_race-running');
+  await page.locator('#scorecard').waitFor({state:'visible',timeout:15000});
+  const wall = await timer;
+  check(wall >= 9900 && wall <= 11500, `2 倍速实测 ${wall} ms`);
+  const result = (await snapshot(page)).race;
+  const score = await page.locator('#scorecard').innerText();
+  check(result?.winner === 'bayes' && score.includes(`PawBayes ${result.bayesTime.toFixed(1)} 分钟找到`) &&
+    score.includes('盲搜队 180 分钟超时未找到') && !score.includes('倍') && result.ratio === null, `赛果异常：${score}`);
+  console.log(`  ${name}: race ${(wall/1000).toFixed(3)}s, ${score.split('\n').slice(0,3).join(' / ')}`);
+  await shot('08_race-scorecard');
+  await click('#score-close');
+  await click('#race-reset-btn');
+  await click('[data-mode="command"]');
+  await click('summary');
+  const cycle = async () => {
+    for (const id of [2,3,1]) {
+      await click(`[data-preset-id="preset_${id}"]`);
+      await settle(page);
+    }
+    await page.keyboard.press('t');
+    await settle(page);
+    await page.keyboard.press('t');
+    await click('#xray-toggle');
+    await click('#xray-close');
+    await click('[data-mode="race"]');
+    await click('#race-main-btn');
+    await settle(page);
+    await click('#race-main-btn');
+    check((await snapshot(page)).raceState === 'paused', '暂停未生效');
+    await click('#race-main-btn');
+    await click('#race-reset-btn');
+    await click('[data-mode="command"]');
+    await settle(page);
+    return (await snapshot(page)).sceneStats;
+  };
+  const baseline = await cycle();
+  for (let i = 0; i < 5; i++) {
+    const stats = await cycle();
+    check(baseline.geometries === stats.geometries && baseline.textures === stats.textures,
+      `第 ${i+1} 轮 GPU 资源变化 ${JSON.stringify(baseline)} → ${JSON.stringify(stats)}`);
+  }
+  console.log(`  ${name}: canvas ${layout.ratio}, GPU ×5: ${baseline.geometries} geometries, ${baseline.textures} textures`);
+  await click('summary');
+  await click('[data-found="2"]');
+  const found = (await snapshot(page)).found;
+  check(found?.slotIndex === 2 && found.excludedCount === 1, '寻猫完结汇总不符');
+  await shot('09_found');
+  await click('#restart');
+  const restarted = await snapshot(page);
+  check(!restarted.found && !restarted.excludedCount && !restarted.totalObservations, '新行动没有重置');
   await context.close();
-  return written;
+  return errors;
 }
 
-async function main(): Promise<void> {
-  mkdirSync(outDir, { recursive: true });
-  const server = startServer();
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+async function main() {
+  mkdirSync(outDir, {recursive:true});
+  const server = await createServer({root, server: {host:'127.0.0.1', port:PORT, strictPort:true}});
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    await waitForServer();
-    browser = await chromium.launch({ headless: true });
-    const files: string[] = [];
-    for (const viewport of VIEWPORTS) {
-      files.push(...(await captureViewport(browser, viewport)));
-    }
-    console.log(`verify_shots ready (${files.length} files):`);
-    for (const file of files) {
-      console.log(`  ${file}`);
-    }
+    await server.listen();
+    browser = await chromium.launch({ headless:true });
+    const errors: string[] = [];
+    for (const viewport of VIEWPORTS) errors.push(...await captureViewport(browser, viewport));
+    if (errors.length) throw new Error(errors.join('\n'));
+    console.log('ALL CHECKS PASSED (zero console/page errors, zero scroll, WebGL memory stable)');
   } finally {
-    if (browser) {
-      await browser.close();
-    }
-    stopServer(server);
+    await browser?.close();
+    await server.close();
   }
 }
-
-void main().catch((error) => {
+main().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

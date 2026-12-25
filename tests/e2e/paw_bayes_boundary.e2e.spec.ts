@@ -1,265 +1,259 @@
 import { expect, test, type Page } from "@playwright/test";
+import {
+  assertIssuesClean,
+  assertNormalized,
+  cardCore,
+  closeXray,
+  expectToast,
+  openApp,
+  openXray,
+  restartSession,
+  selectPreset,
+  snapshot,
+  submitClue,
+  topNCore,
+  trackPageIssues,
+} from "./helpers";
 
-interface TopNRow {
-  rank: number;
-  siteId: string;
-  expected: number;
-  posteriorMean: number;
-  potentialFactor: number;
-}
+let issues: ReturnType<typeof trackPageIssues>;
 
-async function waitSettled(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await document.fonts?.ready;
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    });
-  });
-  await page.waitForTimeout(80);
-}
+test.beforeEach(async ({ page }) => {
+  issues = trackPageIssues(page);
+});
 
-async function openApp(page: Page): Promise<void> {
-  await page.goto("/");
-  await expect(page.locator("#topn-list .topn-row")).toHaveCount(10);
-  await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-  await waitSettled(page);
-}
+test.afterEach(() => {
+  assertIssuesClean(issues);
+});
 
-async function readTopN(page: Page): Promise<TopNRow[]> {
-  return page.locator("#topn-list .topn-row").evaluateAll((rows) =>
-    rows.map((row) => {
-      const el = row as HTMLElement;
-      const metrics = el.querySelectorAll(".topn-metrics");
-      const mainValues = metrics[0]?.querySelectorAll("strong") ?? [];
-      const subSpans = metrics[1]?.querySelectorAll("span") ?? [];
-      const meanText = subSpans[0]?.textContent ?? "";
-      const factorText = subSpans[1]?.textContent ?? "";
-      return {
-        rank: Number(el.dataset.rank),
-        siteId: el.querySelector(".topn-site")?.textContent?.trim() ?? "",
-        expected: Number(mainValues[0]?.textContent?.trim()),
-        posteriorMean: Number(meanText.replace(/^后验均值\s*/, "").trim()),
-        potentialFactor: Number(factorText.replace(/^势场因子\s*×/, "").trim()),
-      };
-    }),
-  );
-}
-
-async function assertMonotonic(page: Page): Promise<TopNRow[]> {
-  const rows = await readTopN(page);
-  expect(rows).toHaveLength(10);
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
-    expect(row.rank).toBe(index + 1);
-    expect(Number.isFinite(row.expected)).toBe(true);
-    expect(row.expected).toBeCloseTo(row.posteriorMean * row.potentialFactor, 3);
-    if (index > 0) {
-      const previous = rows[index - 1];
-      expect(previous.expected).toBeGreaterThanOrEqual(row.expected);
-      if (previous.expected === row.expected) {
-        expect(previous.siteId < row.siteId).toBe(true);
-      }
-    }
-  }
-  return rows;
-}
-
-async function assertNormalized(page: Page): Promise<void> {
-  await expect(page.locator("#norm-sum")).toHaveText("1.000000000000");
-  await expect(page.locator("#norm-status")).toHaveText("= 1 ✓");
-  await expect(page.locator("#norm-status")).toHaveClass(/\bok\b/);
-}
-
-async function submitObservation(page: Page, text: string): Promise<void> {
-  await page.locator("#obs-input").fill(text);
-  await page.locator("#obs-submit").click();
-}
-
-async function selectPreset(page: Page, presetId: string): Promise<void> {
-  await page.locator(`.preset-btn[data-preset-id="${presetId}"]`).click();
-  await expect(page.locator(`.preset-btn[data-preset-id="${presetId}"]`)).toHaveClass(
-    /is-active/,
-  );
-  await waitSettled(page);
+async function expectUnchanged(page: Page, baseline: Awaited<ReturnType<typeof snapshot>>) {
+  const snap = await snapshot(page);
+  expect(snap.totalObservations).toBeCloseTo(baseline.totalObservations, 9);
+  expect(snap.alphaTotal).toBeCloseTo(baseline.alphaTotal, 9);
+  expect(snap.excludedCount).toBe(0);
+  expect(snap.excluded).toEqual([]);
+  expect(topNCore(snap)).toEqual(topNCore(baseline));
+  expect(cardCore(snap)).toEqual(cardCore(baseline));
+  expect(Math.abs(snap.posteriorMeanSum - 1)).toBeLessThanOrEqual(1e-9);
+  expect(snap.cards).toHaveLength(3);
+  await expect(page.locator("#task-list .task")).toHaveCount(3);
 }
 
 test.describe("PawBayes 边界与异常验收", () => {
   test("空输入与纯空白给出提示且不污染后验", async ({ page }) => {
     await openApp(page);
+    const baseline = await snapshot(page);
 
-    await page.locator("#obs-submit").click();
-    await expect(page.locator("#obs-feedback")).toBeVisible();
-    await expect(page.locator("#obs-feedback")).toContainText("请输入观测内容");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
+    await page.locator("#nlp-submit").click();
+    await expectToast(page, "请输入地点和线索");
+    await expectUnchanged(page, baseline);
+
+    await page.locator("#nlp-input").fill("   ");
+    await page.locator("#nlp-submit").click();
+    await expectToast(page, "请输入地点和线索");
+    await expectUnchanged(page, baseline);
+
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 20.00 · 观测 0.00",
+    );
     await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
-    await assertNormalized(page);
-
-    await page.locator("#obs-input").fill("   ");
-    await page.locator("#obs-submit").click();
-    await expect(page.locator("#obs-feedback")).toContainText("请输入观测内容");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
-    await assertNormalized(page);
+    await assertNormalized(page, baseline);
+    await closeXray(page);
   });
 
   test("无法解析句子与负数计数进入 unresolved 且不更新后验", async ({ page }) => {
     await openApp(page);
-    const baseline = await readTopN(page);
+    const baseline = await snapshot(page);
 
-    await submitObservation(page, "今天天气不错");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(1);
-    await expect(page.locator("#obs-log .log-item").first().locator(".log-status")).toContainText(
-      "未解析",
+    await submitClue(page, "今天天气不错");
+    await expectToast(page, "未解析");
+    await expectUnchanged(page, baseline);
+
+    await submitClue(page, "东侧来了 -3 只");
+    await expectToast(page, "负数");
+    await expect(page.locator("#toast")).toContainText("负数计数已拒绝");
+    await expectUnchanged(page, baseline);
+
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 20.00 · 观测 0.00",
     );
-    await expect(page.locator("#obs-feedback")).toContainText("未解析");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await assertNormalized(page);
-    expect(await readTopN(page)).toEqual(baseline);
-
-    await submitObservation(page, "东侧来了 -3 只");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(2);
-    const latest = page.locator("#obs-log .log-item").first();
-    await expect(latest.locator(".log-meta")).toContainText("数量=未确定");
-    await expect(latest.locator(".log-meta")).toContainText("negative_count_rejected");
-    await expect(latest.locator(".log-status")).toContainText("未解析");
-    await expect(page.locator("#obs-feedback")).toContainText("负数");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
     await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
-    await assertNormalized(page);
-    expect(await readTopN(page)).toEqual(baseline);
+    await expect(page.locator("#model-status .changes")).toContainText("尚无线索更新");
+    await assertNormalized(page, baseline);
+    await closeXray(page);
   });
 
   test("与预设不匹配的区域名/越界格点不更新后验", async ({ page }) => {
     await openApp(page);
-    const baseline = await readTopN(page);
+    const baseline = await snapshot(page);
 
-    await submitObservation(page, "cell_99_99 来了两只");
-    await expect(page.locator("#obs-log .log-item").first().locator(".log-status")).toContainText(
-      "未解析",
-    );
-    await expect(page.locator("#obs-feedback")).toContainText("未解析");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    expect(await readTopN(page)).toEqual(baseline);
+    await submitClue(page, "cell_99_99 来了两只");
+    await expectToast(page, "未解析");
+    await expectUnchanged(page, baseline);
 
-    await submitObservation(page, "地下车库看到两只");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(2);
-    await expect(page.locator("#obs-log .log-item").first().locator(".log-status")).toContainText(
-      "未解析",
-    );
-    await expect(page.locator("#obs-feedback")).toContainText("未解析");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await assertNormalized(page);
-    expect(await readTopN(page)).toEqual(baseline);
+    await submitClue(page, "地下车库看到两只");
+    await expectToast(page, "未解析");
+    await expectUnchanged(page, baseline);
+
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText("观测 0.00");
+    await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
+    await assertNormalized(page, baseline);
+    await closeXray(page);
   });
 
   test("超大计数 1000 只显式受理并给出提示，归一化保持 1", async ({ page }) => {
     await openApp(page);
 
-    await submitObservation(page, "东侧来了 1000 只");
-    await expect(page.locator("#obs-total")).toHaveText("1000.00");
-    await expect(page.locator("#alpha-total")).toHaveText("1020.0000");
-    await assertNormalized(page);
-    await expect(page.locator("#obs-log .log-item").first().locator(".log-status")).toContainText(
-      "已更新：30 个格点计数，总分配 1000.00",
-    );
-    await expect(page.locator("#obs-feedback")).toContainText("较大");
-    await expect(page.locator("#obs-feedback")).toContainText("1000");
-    await expect(page.locator("#zero-hint")).toContainText("当前累计 1000.00 条计数");
+    await submitClue(page, "东侧来了 1000 只");
+    await expectToast(page, "较大");
+    await expect(page.locator("#toast")).toContainText("1000");
 
-    const rows = await assertMonotonic(page);
-    for (const row of rows) {
-      const x = Number(row.siteId.split("_")[1]);
-      expect(x).toBeGreaterThanOrEqual(7);
+    let snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(1000, 9);
+    expect(snap.alphaTotal).toBeCloseTo(1020, 6);
+    expect(Math.abs(snap.posteriorMeanSum - 1)).toBeLessThanOrEqual(1e-9);
+    expect(snap.cards).toHaveLength(3);
+    expect(snap.excludedCount).toBe(0);
+    expect(snap.topN).toHaveLength(10);
+    for (const row of snap.topN) {
+      expect(row.x).toBeGreaterThanOrEqual(7);
     }
-    await expect(page.locator("#terrain-grid .cell.is-top")).toHaveCount(10);
+    expect(snap.cards.every((card) => card.confidenceBadge === "高把握")).toBe(true);
 
-    await page.locator("#obs-reset").click();
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
-    await expect(page.locator("#obs-feedback")).toHaveText("");
+    await openXray(page);
+    await expect(page.locator("#xray-top10 .xray-row")).toHaveCount(10);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 1020.00 · 观测 1000.00",
+    );
+    await expect(page.locator("#zero-hint")).toContainText("当前累计 1000.00 条计数");
+    await assertNormalized(page, snap);
+    await closeXray(page);
+
+    // 开始新行动：清空观测并恢复先验
+    await restartSession(page);
+    snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(0, 9);
+    expect(snap.alphaTotal).toBeCloseTo(20, 9);
+    expect(snap.topN[0].siteId).toBe("cell_7_4");
+    expect(snap.topN[9].siteId).toBe("cell_6_7");
+    expect(snap.cards).toHaveLength(3);
+
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 20.00 · 观测 0.00",
+    );
     await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
-    await assertNormalized(page);
+    await assertNormalized(page, snap);
+    await closeXray(page);
   });
 
   test("连续提交多条观测后数值不漂移，清空后恢复先验", async ({ page }) => {
     await openApp(page);
+    const baseline = await snapshot(page);
 
     for (let round = 1; round <= 10; round += 1) {
-      await submitObservation(page, "东侧昨晚来了三只");
-      await expect(page.locator("#obs-total")).toHaveText(`${(round * 3).toFixed(2)}`);
-      await expect(page.locator("#alpha-total")).toHaveText(
-        `${(20 + round * 3).toFixed(4)}`,
-      );
+      await submitClue(page, "东侧昨晚来了三只");
+      const snap = await snapshot(page);
+      expect(snap.totalObservations).toBeCloseTo(round * 3, 9);
+      expect(snap.alphaTotal).toBeCloseTo(20 + round * 3, 9);
     }
-    await expect(page.locator("#alpha-total")).toHaveText("50.0000");
-    await assertNormalized(page);
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(10);
-    await assertMonotonic(page);
+    let snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(30, 9);
+    expect(snap.alphaTotal).toBeCloseTo(50, 9);
+    expect(Math.abs(snap.posteriorMeanSum - 1)).toBeLessThanOrEqual(1e-9);
 
     for (let round = 1; round <= 5; round += 1) {
-      await submitObservation(page, "食堂昨天看到两只");
-      await expect(page.locator("#obs-total")).toHaveText(`${(30 + round * 2).toFixed(2)}`);
-      await expect(page.locator("#alpha-total")).toHaveText(
-        `${(50 + round * 2).toFixed(4)}`,
-      );
+      await submitClue(page, "食堂昨天看到两只");
+      const current = await snapshot(page);
+      expect(current.totalObservations).toBeCloseTo(30 + round * 2, 9);
+      expect(current.alphaTotal).toBeCloseTo(50 + round * 2, 9);
     }
-    await expect(page.locator("#obs-total")).toHaveText("40.00");
-    await expect(page.locator("#alpha-total")).toHaveText("60.0000");
-    await assertNormalized(page);
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(15);
-    await assertMonotonic(page);
+    snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(40, 9);
+    expect(snap.alphaTotal).toBeCloseTo(60, 9);
+    expect(Math.abs(snap.posteriorMeanSum - 1)).toBeLessThanOrEqual(1e-9);
 
-    await page.locator("#obs-reset").click();
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
-    await expect(page.locator("#obs-feedback")).toHaveText("");
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 60.00 · 观测 40.00",
+    );
+    await expect(page.locator("#zero-hint")).toContainText("当前累计 40.00 条计数");
+    const changesHtml = await page.locator("#model-status .changes").evaluate((el) => el.innerHTML);
+    expect(changesHtml.split("<br>")).toHaveLength(15);
+    await assertNormalized(page, snap);
+    await closeXray(page);
+
+    // 清空后恢复先验与初始 Top-N
+    await restartSession(page);
+    snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(0, 9);
+    expect(snap.alphaTotal).toBeCloseTo(20, 9);
+    expect(snap.topN[0].siteId).toBe("cell_7_4");
+    expect(snap.topN[9].siteId).toBe("cell_6_7");
+    expect(cardCore(snap)).toEqual(cardCore(baseline));
+
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 20.00 · 观测 0.00",
+    );
     await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
-    await assertNormalized(page);
-    const rows = await assertMonotonic(page);
-    expect(rows[0].siteId).toBe("cell_7_4");
-    expect(rows[9].siteId).toBe("cell_6_7");
+    await expect(page.locator("#model-status .changes")).toContainText("尚无线索更新");
+    await assertNormalized(page, snap);
+    await closeXray(page);
   });
 
   test("切换预设后目标预设观测与后验重置（按预设隔离）", async ({ page }) => {
     await openApp(page);
-    await submitObservation(page, "东侧昨晚来了三只");
-    await expect(page.locator("#obs-total")).toHaveText("3.00");
-    await expect(page.locator("#alpha-total")).toHaveText("23.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(1);
+
+    await submitClue(page, "东侧昨晚来了三只");
+    let snap = await snapshot(page);
+    expect(snap.totalObservations).toBeCloseTo(3, 9);
+    expect(snap.alphaTotal).toBeCloseTo(23, 9);
 
     await selectPreset(page, "preset_2");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
-    await expect(page.locator("#obs-feedback")).toHaveText("");
+    await expect(page.locator("#preset-summary")).toContainText("雨夜灌木");
+    snap = await snapshot(page);
+    expect(snap.presetId).toBe("preset_2");
+    expect(snap.totalObservations).toBeCloseTo(0, 9);
+    expect(snap.alphaTotal).toBeCloseTo(20, 9);
+    expect(snap.topN[0].siteId).toBe("cell_7_4");
+    expect(snap.topN[1].siteId).toBe("cell_7_3");
+    expect(snap.cards).toHaveLength(3);
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 20.00 · 观测 0.00",
+    );
     await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
-    await assertNormalized(page);
-    const preset2Rows = await assertMonotonic(page);
-    expect(preset2Rows[0].siteId).toBe("cell_7_4");
-    expect(preset2Rows[1].siteId).toBe("cell_7_3");
+    await assertNormalized(page, snap);
+    await closeXray(page);
 
     await selectPreset(page, "preset_3");
-    await expect(page.locator("#obs-total")).toHaveText("0.00");
-    await expect(page.locator("#alpha-total")).toHaveText("20.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(0);
-    await assertNormalized(page);
-    const preset3Rows = await assertMonotonic(page);
-    expect(preset3Rows[0].siteId).toBe("cell_8_4");
+    await expect(page.locator("#preset-summary")).toContainText("食堂周边");
+    snap = await snapshot(page);
+    expect(snap.presetId).toBe("preset_3");
+    expect(snap.totalObservations).toBeCloseTo(0, 9);
+    expect(snap.alphaTotal).toBeCloseTo(20, 9);
+    expect(snap.topN[0].siteId).toBe("cell_8_4");
+    await openXray(page);
+    await expect(page.locator("#zero-hint")).toContainText("零观测：后验 = 先验");
+    await assertNormalized(page, snap);
+    await closeXray(page);
 
-    // 按预设隔离：切回 preset_1 恢复其自身已提交的观测状态，而非串入其他预设
+    // 按预设隔离：切回 preset_1 恢复其自身观测状态
     await selectPreset(page, "preset_1");
-    await expect(page.locator("#obs-total")).toHaveText("3.00");
-    await expect(page.locator("#alpha-total")).toHaveText("23.0000");
-    await expect(page.locator("#obs-log .log-item")).toHaveCount(1);
-    await assertNormalized(page);
+    await expect(page.locator("#preset-summary")).toContainText("校园综合");
+    snap = await snapshot(page);
+    expect(snap.presetId).toBe("preset_1");
+    expect(snap.totalObservations).toBeCloseTo(3, 9);
+    expect(snap.alphaTotal).toBeCloseTo(23, 9);
+    await openXray(page);
+    await expect(page.locator("#model-status")).toContainText(
+      "Σα 先验 20.00 → 后验 23.00 · 观测 3.00",
+    );
+    await expect(page.locator("#zero-hint")).toContainText("当前累计 3.00 条计数");
+    await assertNormalized(page, snap);
+    await closeXray(page);
   });
 });

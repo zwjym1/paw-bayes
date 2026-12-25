@@ -4,119 +4,90 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>PawBayes · 寻猫选址后验工作台</title>
+    <title>PawBayes · 校园寻猫指挥台</title>
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
+    <div id="app">
+      <canvas id="scene-canvas" tabindex="-1" aria-label="3D 微缩校园 · 拖动旋转，滚轮缩放"></canvas>
+      <header>
         <div class="brand">
-          <span class="brand-name">PAW BAYES</span>
-          <span class="brand-sub">寻猫选址后验工作台</span>
+          <svg viewBox="0 0 40 40" width="36" height="36" fill="none" aria-hidden="true">
+            <path d="M5 22 6 6l10 6q4-1 8 0L34 6l1 16q1 12-15 12T5 22Z" fill="currentColor"/>
+            <path d="M13 21v3m14-3v3m-8 2h2" stroke="#322531" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          PawBayes <small>校园寻猫</small>
         </div>
-        <div class="topbar-meta" id="header-meta"></div>
+        <nav class="glass" aria-label="工作台模式">
+          <button data-mode="command">实战指挥</button>
+          <button data-mode="race">策略对比</button>
+          <button data-mode="xray" id="xray-toggle" aria-keyshortcuts="T">X-Ray 透视 <kbd>T</kbd></button>
+        </nav>
+        <div class="tools">
+          <button id="camera-toggle" title="切换跟拍或俯瞰">跟拍</button>
+          <button id="drawer-toggle" aria-expanded="true" aria-controls="drawer">收起面板</button>
+          <button id="tour-demo" type="button" title="自动演示三步上手引导">自动演示</button>
+          <button id="tour-help" type="button" title="重新打开上手教程">? 教程</button>
+        </div>
       </header>
-
-      <main class="layout">
-        <aside class="panel panel-left">
-          <section class="block">
-            <h2 class="block-title">场景预设</h2>
-            <div id="preset-list" class="preset-list"></div>
-          </section>
-
-          <section class="block">
-            <h2 class="block-title">导入自定义地形</h2>
+      <main id="area">
+        <div id="map-note"><strong id="map-title"></strong><div id="map-credits"></div></div>
+        <div id="toast" class="glass" role="status" hidden></div>
+      </main>
+      <aside id="drawer" class="glass">
+        <section id="command">
+          <details id="quick-start">
+            <summary>快速开局 <span id="preset-summary"></span></summary>
+            <div id="preset-list" class="row"></div>
+            <div id="people" class="row" aria-label="志愿者人数"></div>
+            <div id="pin-bar" class="row">
+              <button class="pin-btn" data-pin="sight">最后目击点</button>
+              <button class="pin-btn" data-pin="feed">投喂点</button>
+              <button class="pin-btn" data-pin="meow">听到猫叫</button>
+            </div>
+            <small>选择图钉再点地图，或拖到地图上。</small>
+          </details>
+          <details id="custom-panel">
+            <summary>导入自定义地形</summary>
             <div class="custom-import">
               <label class="custom-file-label" for="custom-file">选择本地 JSON</label>
-              <input
-                type="file"
-                id="custom-file"
-                class="custom-file"
-                accept=".json,application/json"
-              />
-              <textarea
-                id="custom-json"
-                class="custom-json"
-                rows="5"
-                placeholder="或直接粘贴单个预设 JSON（terrain / terrainSpecs / foodSources 等）"
-                aria-label="自定义场景 JSON"
-              ></textarea>
-              <div class="custom-actions">
-                <button type="button" id="custom-import" class="btn btn-primary">
-                  导入自定义场景
-                </button>
-              </div>
-              <div
-                id="custom-feedback"
-                class="obs-feedback custom-feedback"
-                role="status"
-                aria-live="polite"
-              ></div>
+              <input type="file" id="custom-file" accept=".json,application/json" />
+              <textarea id="custom-json" rows="3" placeholder="或粘贴单个预设 JSON（terrain / terrainSpecs / foodSources）" aria-label="自定义场景 JSON"></textarea>
+              <button type="button" id="custom-import">导入自定义场景</button>
+              <div id="custom-feedback" class="obs-feedback custom-feedback" role="status" aria-live="polite"></div>
             </div>
-          </section>
-
-          <section class="block">
-            <h2 class="block-title">自然语言观测</h2>
-            <form id="obs-form" class="obs-form" autocomplete="off">
-              <textarea
-                id="obs-input"
-                class="obs-input"
-                rows="2"
-                placeholder="如：东侧昨晚来了三只 / 北门投喂点这周没人"
-                aria-label="自然语言观测"
-              ></textarea>
-              <div class="obs-actions">
-                <button type="submit" id="obs-submit" class="btn btn-primary">提交观测</button>
-                <button type="button" id="obs-reset" class="btn">清空观测</button>
-              </div>
-              <div id="obs-feedback" class="obs-feedback" role="status" aria-live="polite"></div>
-            </form>
-            <div class="examples" id="obs-examples"></div>
-            <div class="obs-log" id="obs-log"></div>
-          </section>
-        </aside>
-
-        <section class="panel panel-center">
-          <div class="grid-head">
-            <h2 class="block-title" id="grid-title">10×10 地形 × 势场 × Top-N 排名</h2>
-            <div class="legend" id="grid-legend"></div>
-          </div>
-          <div id="terrain-grid" class="terrain-grid" aria-label="10×10 地形网格"></div>
-          <div class="grid-foot" id="grid-foot"></div>
+          </details>
+          <div class="heading"><h2>实时分兵</h2><span id="status-pill-text"></span></div>
+          <div id="task-list"></div>
+          <button class="primary" id="copy-dispatch">复制群聊分兵指令</button>
         </section>
-
-        <aside class="panel panel-right">
-          <section class="block">
-            <h2 class="block-title">后验期望 Top-N</h2>
-            <div id="topn-list" class="topn-list"></div>
-          </section>
-
-          <section class="block checks">
-            <h2 class="block-title">归一化与先验校验</h2>
-            <div class="check-row">
-              <span>Σ 后验均值</span>
-              <strong id="norm-sum">—</strong>
-            </div>
-            <div class="check-row">
-              <span>归一化校验（应恒为 1）</span>
-              <strong id="norm-status">—</strong>
-            </div>
-            <div class="check-row">
-              <span>累计观测计数</span>
-              <strong id="obs-total">—</strong>
-            </div>
-            <div class="check-row">
-              <span>Σ α（后验）</span>
-              <strong id="alpha-total">—</strong>
-            </div>
-            <div class="hint" id="zero-hint"></div>
-          </section>
-
-          <section class="block benchmark">
-            <h2 class="block-title">基准对照（verifiedBenchmarks）</h2>
-            <div id="benchmark-compare" class="benchmark-compare"></div>
-          </section>
-        </aside>
-      </main>
+        <section id="race-hud" hidden>
+          <div class="heading"><h2>双队实景赛跑</h2><button id="speed-btn">2× 速度</button></div>
+          <p id="race-info"></p>
+          <div class="team" id="bayes"><h3>PawBayes · 实线</h3><strong id="hud-bayes-time">0.0</strong> 分钟　已搜 <b id="hud-bayes-cells">0</b> 格</div>
+          <div class="team" id="blind"><h3>盲搜队 · 虚线</h3><strong id="hud-blind-time">0.0</strong> 分钟　已搜 <b id="hud-blind-cells">0</b> 格</div>
+          <div class="row"><button id="race-main-btn" class="primary">启动双队赛跑</button><button id="race-reset-btn">重置</button></div>
+          <div id="scorecard" role="status" hidden>
+            <h3 id="score-title"></h3><p id="score-sub"></p>
+            <button id="score-again">再来一局</button> <button id="score-close">收起</button>
+          </div>
+        </section>
+        <section id="xray-drawer" hidden>
+          <div class="heading"><h2>Top-10 优先搜寻</h2><button id="xray-close">返回</button></div>
+          <div class="xray-row"><span>#</span><span>坐标</span><span>后验均值</span><span>95% CI</span></div>
+          <div id="xray-top10"></div>
+          <h3>Dirichlet · 参数变化</h3><div id="model-status"></div>
+          <h3>诚实审计 · verifiedBenchmarks</h3>
+          <p>3/21 条基准复现挂起：外部模拟器未公开累计发现概率和移动耗时口径，保留原容差。模拟在 180 分钟封顶，超时未找到不计为找到，不换算加速倍数。</p>
+          <small>同构场景：校园漏水排查 · 户外应急搜救 · 园区设备巡检</small>
+        </section>
+      </aside>
+      <footer class="glass">
+        <form id="nlp-form" autocomplete="off">
+          <input id="nlp-input" aria-label="新线索" placeholder="输入新线索，如：刚在车棚听见叫声..." />
+          <button class="primary" id="nlp-submit">发送</button>
+        </form>
+        <div id="nlp-chips" class="row" aria-label="快捷线索"></div>
+      </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
