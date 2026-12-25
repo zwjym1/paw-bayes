@@ -630,12 +630,14 @@ export function buildWeChatDispatchText(state: DispatchState): string {
       );
     }
   }
-  const excludedTitles: string[] = [];
+  const excludedCounts = new Map<string, number>();
   for (const zone of state.excludedZones) {
-    if (!excludedTitles.includes(zone.landmarkTitle)) {
-      excludedTitles.push(zone.landmarkTitle);
-    }
+    excludedCounts.set(zone.landmarkTitle, (excludedCounts.get(zone.landmarkTitle) ?? 0) + 1);
   }
+  const activeTitles = new Set(state.cards.map((card) => card.landmarkTitle));
+  const excludedTitles = [...excludedCounts.keys()].map((title) =>
+    activeTitles.has(title) ? `${title}（已清查 ${excludedCounts.get(title)} 格，同地标仍有待查格）` : title,
+  );
   lines.push(`已排除：${excludedTitles.length > 0 ? excludedTitles.join('、') : '暂无'}`);
   lines.push('搜完没看到直接在群里报“无”，我这边点排除立刻发下一轮！');
   return lines.join('\n');

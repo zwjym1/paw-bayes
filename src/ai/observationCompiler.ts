@@ -138,6 +138,8 @@ function extractDirection(text: string): Direction {
   return matches[0].direction;
 }
 
+const DORM_CORRIDOR_FALLBACK = /宿舍|八号楼|九号楼|十号楼/;
+
 function extractTerrain(text: string): TerrainType | undefined {
   const matches: Array<{ terrain: TerrainType; index: number }> = [];
   for (const { terrain, pattern } of TERRAIN_PATTERNS) {
@@ -146,7 +148,9 @@ function extractTerrain(text: string): TerrainType | undefined {
     if (match) matches.push({ terrain, index: match.index });
     pattern.lastIndex = 0;
   }
-  if (matches.length === 0) return undefined;
+  if (matches.length === 0) {
+    return DORM_CORRIDOR_FALLBACK.test(text) ? 'corridor' : undefined;
+  }
   matches.sort((a, b) => a.index - b.index);
   return matches[0].terrain;
 }
