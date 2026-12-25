@@ -15,7 +15,7 @@ import {
 } from './core/customPreset';
 import { OnboardingTour } from './app/tour';
 import { CAMPUS_SLICE_META } from './scene/campusSliceData';
-import { buildRacePlan, countCompletions, type RacePlan } from './race/raceSim';
+import { buildDemoRacePlan, DEMO_RACE_PRESET_ID, countCompletions, type RacePlan } from './race/raceSim';
 import './styles.css';
 
 const payload = payloadJson as unknown as PawBayesPayload;
@@ -252,7 +252,10 @@ function refresh(animate = true): void {
   document.querySelectorAll<HTMLInputElement>('footer input, footer button, .pin-btn').forEach(btn => btn.disabled = !!found);
   if (mode === 'command') renderTasks();
   if (mode === 'xray') renderXray();
-  if (mode === 'race') $('race-info').textContent = `每队 ${dispatch.kernel.preset.numVolunteers} 人 · 同一只虚拟橘猫 · 限时 ${payload.simulationConfig.horizonMin} 分钟`;
+  if (mode === 'race') {
+    const demoPreset = payload.presets.find(p => p.presetId === DEMO_RACE_PRESET_ID) ?? payload.presets[0];
+    $('race-info').textContent = `固定演示局（${demoPreset.name}）· 每队 ${demoPreset.numVolunteers} 人 · 同一只虚拟橘猫 · 限时 ${payload.simulationConfig.horizonMin} 分钟。赛跑演示基于固定初始局，不受当前线索与排除状态影响。`;
+  }
   $('map-title').textContent = mode === 'race' ? '策略对比 · 拖动旋转，滚轮缩放' : found ? '行动结束' :
     session.sighting ? `最后目击点 · ${session.sighting}` : '点击地图标记最后目击点';
   renderSceneMeta();
@@ -421,7 +424,7 @@ function pauseRace(): void {
 function startRace(): void {
   changeMode('race');
   resetRace();
-  racePlan = buildRacePlan(dispatch.kernel, payload.simulationConfig);
+  racePlan = buildDemoRacePlan(payload);
   scene.startRace(racePlan);
   raceState = 'paused';
   resumeRace();

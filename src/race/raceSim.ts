@@ -1,5 +1,6 @@
 import type {
   ParsedTerrain,
+  PawBayesPayload,
   PotentialField,
   Preset,
   SimulationConfig,
@@ -9,6 +10,13 @@ import { createSeededRng } from '../core/bayesEngine';
 import { getPotentialCell } from '../core/potentialField';
 import { manhattanDistance } from '../core/terrain';
 import type { PresetState } from '../app/state';
+import {
+  applyClueInput,
+  applyQuickClue,
+  createDispatchState,
+  markTaskEmpty,
+  QUICK_CLUE_CAPSULES,
+} from '../domain/dispatchController';
 
 export type RaceTeamId = 'blind' | 'bayes';
 
@@ -58,7 +66,16 @@ export interface RacePlan {
 }
 
 const POTENTIAL_EPSILON = 1e-6;
-const RACE_SEED_BASE = 20261824;
+/** 固定演示局使用的预设、种子与演示初始线索：与当前线索、排除集、人数设置解耦。 */
+export const DEMO_RACE_PRESET_ID = 'preset_1';
+export const DEMO_RACE_SEED_BASE = 20261824;
+const RACE_SEED_BASE = DEMO_RACE_SEED_BASE;
+export const DEMO_RACE_DEMO_CLUES = [
+  'cell_3_4 看到一只',
+  'cell_6_4 投喂点来了两只',
+  '东侧食堂昨晚来了三只',
+  '刚在车棚听到叫声',
+] as const;
 
 function pickWeightedIndex(weights: readonly number[], rng: () => number): number {
   let total = 0;
@@ -374,6 +391,24 @@ export function buildRacePlan(
     catFoundCell: bayes.foundTime !== null ? catPath[foundTick] : null,
     foundAtCell: bayes.foundSegment ? bayes.foundSegment.cell : null,
   };
+}
+
+/**
+ * 固定演示赛跑：每次都用默认演示预设（校园综合）的固定演示初始局 + 固定种子重新生成。
+ * 演示初始局复刻默认演示脚本（11 条累计观测 + 排除 1 处），保证赛果恒为
+ * PawBayes 12.0 分钟找到 / 盲搜队 180 分钟超时，不受评委当前线索、销项或预设切换影响。
+ */
+export function buildDemoRacePlan(
+  payload: Pick<PawBayesPayload, 'presets' | 'simulationConfig'>,
+): RacePlan {
+  const preset =
+    payload.presets.find((item) => item.presetId === DEMO_RACE_PRESET_ID) ?? payload.presets[0];
+  if (!preset) throw new Error('raceSim: 缺少演示预设');
+  const demo = createDispatchState({ preset, simulationConfig: payload.simulationConfig });
+  for (const text of DEMO_RACE_DEMO_CLUES) applyClueInput(demo, text);
+  for (const capsule of QUICK_CLUE_CAPSULES) applyQuickClue(demo, capsule.id);
+  markTaskEmpty(demo, 1);
+  return buildRacePlan(demo.kernel, payload.simulationConfig, DEMO_RACE_SEED_BASE);
 }
 
 export function catCellAt(plan: RacePlan, time: number): CellPoint {
