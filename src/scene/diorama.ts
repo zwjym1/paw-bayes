@@ -147,6 +147,18 @@ export function buildDiorama(scene: THREE.Scene) {
         wall.castShadow=!active;
       });
     },
+    warmup(renderer: THREE.WebGLRenderer, targetScene: THREE.Scene, camera: THREE.Camera) {
+      // 把只在 X-Ray 使用的 ghost 材质挂到临时网格上，随场景一起预编译着色器，
+      // 避免首次打开 X-Ray 时才同步编译导致一百多毫秒的卡顿。
+      const probe = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), ghost);
+      targetScene.add(probe);
+      try {
+        renderer.compile(targetScene, camera);
+      } finally {
+        targetScene.remove(probe);
+        probe.geometry.dispose();
+      }
+    },
     dispose() {
       ghost.dispose();
       outline.dispose();

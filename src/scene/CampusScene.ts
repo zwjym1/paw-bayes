@@ -166,6 +166,10 @@ export class CampusScene {
   private lastFrameMs = 0;
   private realTime = 0;
   private disposed = false;
+  private lastViewportW = 0;
+  private lastViewportH = 0;
+  private lastView = { virtualH: -1, h: -1, offX: Number.NaN, offY: Number.NaN };
+  private readonly tacticalBackground = new THREE.Color(0x0b1320);
 
   private racePlan: RacePlan | null = null;
   private raceTime = 0;
@@ -194,6 +198,8 @@ export class CampusScene {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.lastViewportW = window.innerWidth;
+    this.lastViewportH = Math.max(1, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -218,7 +224,7 @@ export class CampusScene {
     // 自定义小网格只渲染地形格与概率叠层，不套用固定 10×10 的校园切片建筑。
     this.campus = showCampus
       ? this.track(buildDiorama(this.scene))
-      : { topAt: () => 0, tactical: () => undefined, dispose: () => undefined };
+      : { topAt: () => 0, tactical: () => undefined, warmup: () => undefined, dispose: () => undefined };
     this.scene.add(this.arrows,this.stamps);
     this.buildTiles();
     this.buildTopBeacons();
@@ -239,6 +245,7 @@ export class CampusScene {
     this.canvas.addEventListener('pointerdown', this.pointerDown);
     this.canvas.addEventListener('pointerup', this.pointerUp);
 
+    this.prewarmModes();
     this.lastFrameMs = performance.now();
     const loop = (now: number): void => {
       if (this.disposed) return;
@@ -255,6 +262,34 @@ export class CampusScene {
   private track<T extends { dispose(): void }>(item: T): T {
     this.tracked.push(item);
     return item;
+  }
+
+  /** 预编译并在离屏目标预热战术态几何/材质，避免首次切进 X-Ray 时首帧同步卡顿。 */
+  private prewarmModes(): void {
+    const tactical = this.modes.xray || this.modes.radar;
+    this.campus.warmup(this.renderer, this.scene, this.camera);
+    this.campus.tactical(true);
+    this.campus.warmup(this.renderer, this.scene, this.camera);
+    this.gridOverlay.visible = true;
+    this.arrows.visible = true;
+    this.ambientPoints.visible = false;
+    const rippleVisibility = this.ripples.map((ripple) => ripple.mesh.visible);
+    for (const ripple of this.ripples) ripple.mesh.visible = true;
+    this.scene.background = this.tacticalBackground;
+    const previousTarget = this.renderer.getRenderTarget();
+    const warmTarget = new THREE.WebGLRenderTarget(16, 16, { samples: 4 });
+    this.renderer.setRenderTarget(warmTarget);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(previousTarget);
+    warmTarget.dispose();
+    this.ripples.forEach((ripple, index) => {
+      ripple.mesh.visible = rippleVisibility[index];
+    });
+    this.gridOverlay.visible = false;
+    this.arrows.visible = false;
+    this.ambientPoints.visible = true;
+    this.scene.background = this.sky;
+    this.campus.tactical(tactical);
   }
 
   private worldX(x: number): number {
@@ -813,7 +848,7 @@ export class CampusScene {
     this.gridOverlay.visible=this.arrows.visible=active;
     this.ambientPoints.visible=!active;
     this.campus.tactical(active);
-    this.scene.background=active ? new THREE.Color(0x0b1320) : this.sky;
+    this.scene.background=active ? this.tacticalBackground : this.sky;
     this.scene.fog!.color.setHex(active ? 0x0b1320 : 0x1c2844);
     this.foodMarkers.forEach(({group},i) => {
       group.visible = !active && !!feedingPoints[i].strengthByPreset[this.stateRef.current?.preset.presetId ?? ''];
@@ -1068,10 +1103,28 @@ export class CampusScene {
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
     const scale = Math.min(area.width / 14.6, area.height / 10.3);
-    const virtualH = Math.max(1,scale * 2 * this.overview.distanceTo(this.center) * Math.tan(17*Math.PI/180));
-    this.camera.setViewOffset(w,virtualH,(w-area.width)/2-area.left,(virtualH-area.height)/2-area.top,w,h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(w, h, false);
+    const virtualH = Math.max(1, scale * 2 * this.overview.distanceTo(this.center) * Math.tan(17 * Math.PI / 180));
+    const offX = (w - area.width) / 2 - area.left;
+    const offY = (virtualH - area.height) / 2 - area.top;
+    const viewTolerance = 0.01;
+    if (
+      Math.abs(this.lastView.virtualH - virtualH) > viewTolerance ||
+      Math.abs(this.lastView.offX - offX) > viewTolerance ||
+      Math.abs(this.lastView.offY - offY) > viewTolerance ||
+      this.lastView.h !== h
+    ) {
+      this.camera.setViewOffset(w, virtualH, offX, offY, w, h);
+      this.lastView = { virtualH, h, offX, offY };
+    }
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const ratioChanged = this.renderer.getPixelRatio() !== pixelRatio;
+    const sizeChanged = this.lastViewportW !== w || this.lastViewportH !== h;
+    if (ratioChanged) this.renderer.setPixelRatio(pixelRatio);
+    if (sizeChanged) {
+      this.renderer.setSize(w, h, false);
+      this.lastViewportW = w;
+      this.lastViewportH = h;
+    }
   }
 
   getDebugStats(): { geometries: number; textures: number; calls: number; triangles: number } {

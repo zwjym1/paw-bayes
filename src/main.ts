@@ -115,13 +115,25 @@ function ensureSceneForCurrent(): void {
   sceneSignature = signature;
   sceneInSync = true;
   resize();
+  scene.setModes({ follow });
 }
 const resize = () => scene.resize(area.getBoundingClientRect());
-const observer = new ResizeObserver(resize);
+let resizeRaf = 0;
+const scheduleResize = () => {
+  if (resizeRaf) return;
+  resizeRaf = requestAnimationFrame(() => {
+    resizeRaf = 0;
+    resize();
+  });
+};
+const observer = new ResizeObserver(scheduleResize);
 observer.observe(area);
-window.addEventListener('resize', resize, { signal });
+window.addEventListener('resize', scheduleResize, { signal });
 function collapse(closed: boolean): void {
-  $('drawer').hidden = closed;
+  const drawer = $('drawer');
+  const collapsed = $('app').classList.contains('collapsed');
+  if (drawer.hidden === closed && collapsed === closed) return;
+  drawer.hidden = closed;
   $('drawer-toggle').textContent = closed ? '展开面板' : '收起面板';
   $('drawer-toggle').setAttribute('aria-expanded', String(!closed));
   $('app').classList.toggle('collapsed', closed);
@@ -160,8 +172,31 @@ function renderTasks(): void {
 }
 
 const percent = (x: number) => `${(x * 100).toFixed(2)}%`;
+interface XrayRenderCache {
+  prior: unknown;
+  basePrior: unknown;
+  posterior: unknown;
+  decision: unknown;
+  presetId: string;
+  changesRef: readonly string[];
+  changesLength: number;
+}
+let xrayCache: XrayRenderCache | null = null;
 function renderXray(): void {
-  const { decision, posterior, basePrior, preset, totalObservations } = dispatch.kernel;
+  const kernel = dispatch.kernel;
+  const { decision, posterior, basePrior, preset, totalObservations, prior } = kernel;
+  const cached =
+    xrayCache !== null &&
+    xrayCache.prior === prior &&
+    xrayCache.basePrior === basePrior &&
+    xrayCache.posterior === posterior &&
+    xrayCache.decision === decision &&
+    xrayCache.presetId === preset.presetId &&
+    xrayCache.changesRef === session.changes &&
+    xrayCache.changesLength === session.changes.length;
+  // 排序结果由内核 decision 缓存；后验/排除集/变更记录未变时直接复用已渲染的 DOM，
+  // 反复开关 X-Ray 不再重算统计与重写 10 行列表。
+  if (cached && $('xray-top10').childElementCount > 0) return;
   const scale = Math.max(...decision.topN.map(s => s.credibleInterval?.upper ?? s.posteriorMean), 1e-9);
   $('xray-top10').innerHTML = decision.topN.map(score => {
     const { x, y, posteriorMean: mean, rank, siteId } = score;
@@ -171,8 +206,8 @@ function renderXray(): void {
       <b>${percent(mean)}</b><span class="ci" title="${interval}" aria-label="95% CI ${interval}">
       <i style="left:${percent(lower / scale)};width:${percent((upper-lower) / scale)}"></i><em style="left:${percent(mean / scale)}"></em></span></div>`;
   }).join('');
-  const prior = basePrior.alpha.reduce((a,b) => a+b, 0);
-  const activePrior = dispatch.kernel.prior.alpha;
+  const priorTotal = basePrior.alpha.reduce((a,b) => a+b, 0);
+  const activePrior = kernel.prior.alpha;
   const activePriorTotal = activePrior.reduce((a, b) => a + b, 0);
   const priorMean = activePrior.map(alpha => alpha / activePriorTotal);
   const maxDelta = Math.max(...posterior.mean.map((value, i) => Math.abs(value - (priorMean[i] ?? 0))));
@@ -181,12 +216,21 @@ function renderXray(): void {
   const zeroHint = totalObservations === 0
     ? `零观测：后验 = 先验 · max |Δ后验均值| = ${maxDelta < 1e-12 ? '0.00e+0' : maxDelta.toExponential(2)}`
     : `当前累计 ${totalObservations.toFixed(2)} 条计数`;
-  $('model-status').innerHTML = `<div>Σα 先验 ${prior.toFixed(2)} → 后验 ${posterior.totalAlpha.toFixed(2)} · 观测 ${totalObservations.toFixed(2)}</div>
+  $('model-status').innerHTML = `<div>Σα 先验 ${priorTotal.toFixed(2)} → 后验 ${posterior.totalAlpha.toFixed(2)} · 观测 ${totalObservations.toFixed(2)}</div>
     <div class="norm-row"><span>Σ 后验均值</span><strong id="norm-sum">${meanSum.toFixed(12)}</strong><strong id="norm-status" class="${normalizedOk ? 'ok' : 'bad'}">${normalizedOk ? '= 1 ✓' : '≠ 1'}</strong></div>
     <div id="zero-hint">${zeroHint}</div>
     <div>势场权重 ${POTENTIAL_WEIGHT} · βfood ${preset.betaFood} / βhide ${preset.betaHide}</div>
-    <div>Top-3 命中率 ${percent(top3HitRate(dispatch.kernel))}</div>
+    <div>Top-3 命中率 ${percent(top3HitRate(kernel))}</div>
     <div class="changes">${session.changes.slice().reverse().join('<br>') || '尚无线索更新'}</div>`;
+  xrayCache = {
+    prior,
+    basePrior,
+    posterior,
+    decision,
+    presetId: preset.presetId,
+    changesRef: session.changes,
+    changesLength: session.changes.length,
+  };
 }
 
 function recordChange(before: number[], action: string): void {
@@ -213,10 +257,7 @@ function refresh(animate = true): void {
     session.sighting ? `最后目击点 · ${session.sighting}` : '点击地图标记最后目击点';
   renderSceneMeta();
   ensureSceneForCurrent();
-  if (sceneInSync) {
-    scene.setState(dispatch, animate);
-    scene.setModes({ follow });
-  }
+  if (sceneInSync) scene.setState(dispatch, animate);
 }
 
 function setPin(kind: PinKind | null): void {
@@ -581,6 +622,8 @@ function disposeApp(): void {
   if (signal.aborted) return;
   lifecycle.abort();
   observer.disconnect();
+  cancelAnimationFrame(resizeRaf);
+  resizeRaf = 0;
   cancelAnimationFrame(raceRaf);
   clearTimeout(toastTimer);
   tour.destroy();
