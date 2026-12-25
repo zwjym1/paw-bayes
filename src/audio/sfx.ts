@@ -4,17 +4,76 @@
 export class Sfx {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  enabled = true;
+  enabled = false;
+
+  private bed: AudioBufferSourceNode | null = null;
+  private volume: GainNode | null = null;
+  private lastCue = -Infinity;
+
+  confirm(): void {
+    const ctx = this.ensure();
+    if (!ctx || ctx.currentTime - this.lastCue < .1) return;
+    this.lastCue = ctx.currentTime;
+    this.tone(ctx, 494, ctx.currentTime, .13, .08, 'sine', 587);
+    this.tone(ctx, 740, ctx.currentTime + .055, .21, .046);
+  }
+
+  music(on: boolean): void {
+    const ctx = this.context();
+    if (!ctx) return;
+    if (on && !this.bed) {
+      const rate = 22050;
+      const buffer = ctx.createBuffer(1, rate * 24, rate);
+      const data = buffer.getChannelData(0);
+      // 四组错落的延音，尾声绕回开头以消除循环接缝。
+      [[146.83,220,329.63,369.99],[123.47,185,293.66,440],[98,196,246.94,329.63],[110,164.81,293.66,246.94]].forEach((chord, bar) => {
+        chord.forEach((freq, voice) => {
+          const start = Math.round((bar * 6 + [0,.35,1.75,3.5][voice]) * rate);
+          for (let i = 0; i < rate * 8; i++) {
+            const t = i / rate;
+            const phase = 2 * Math.PI * freq * t;
+            data[(start+i)%data.length] += .12 * Math.sin(Math.PI*t/8)**2 * (Math.sin(phase) + .12*Math.sin(phase*2.002));
+          }
+        });
+      });
+      this.volume = ctx.createGain();
+      this.volume.gain.value = 0;
+      this.volume.connect(ctx.destination);
+      this.bed = ctx.createBufferSource();
+      this.bed.buffer = buffer;
+      this.bed.loop = true;
+      this.bed.connect(this.volume);
+      this.bed.start();
+    }
+    this.volume?.gain.setTargetAtTime(on ? .085 : 0, ctx.currentTime, on ? .32 : .07);
+  }
+
+  visibility(): void {
+    if (document.hidden) void this.ctx?.suspend();
+    else void this.ctx?.resume();
+  }
+
+  dispose(): void {
+    this.bed?.stop();
+    void this.ctx?.close();
+  }
 
   private ensure(): AudioContext | null {
-    if (!this.enabled) return null;
+    return this.enabled ? this.context() : null;
+  }
+
+  private context(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     const Ctor =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
     if (!this.ctx) {
-      this.ctx = new Ctor();
+      try {
+        this.ctx = new Ctor();
+      } catch {
+        return null;
+      }
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.5;
       this.master.connect(this.ctx.destination);

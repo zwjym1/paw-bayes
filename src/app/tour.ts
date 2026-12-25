@@ -27,7 +27,7 @@ export const TOUR_STEPS: ReadonlyArray<{ text: string; next: string }> = [
     next: '下一步',
   },
   {
-    text: '搜完点「已搜过没猫」，贝叶斯排除这一格，下一轮最优目标立刻刷新。',
+    text: '搜完点「已搜过没猫」，该格暂时降权，只给你换新任务。其他人在途任务不变。',
     next: '开始',
   },
 ];

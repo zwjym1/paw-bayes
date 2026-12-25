@@ -327,7 +327,8 @@ test.describe("PawBayes 3D 指挥台核心验收", () => {
         const score = snap.topN[index];
         expect(row.rank).toBe(score.rank);
         expect(row.siteId).toBe(score.siteId);
-        expect(row.coordText).toBe(`(${score.x}, ${score.y})`);
+        expect(row.coordText).toContain(`格(${score.x}, ${score.y}) · `);
+        expect(row.coordText).toContain(`${(score.ciLower! * 100).toFixed(2)}% – ${(score.ciUpper! * 100).toFixed(2)}%`);
         expect(row.meanText).toBe(`${(score.posteriorMean * 100).toFixed(2)}%`);
         expect(score.ciLower).toBeDefined();
         expect(score.ciUpper).toBeDefined();

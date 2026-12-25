@@ -3,7 +3,7 @@ import { SEEN_KEY, assertIssuesClean, trackPageIssues } from "./helpers";
 
 const STEP1 = "先看 3D 手办校园与概率热区：光雾越高的格子，猫越可能藏在那里，可拖动旋转、滚轮缩放。";
 const STEP2 = "拿一张分兵任务卡：号位、地标与排查要点都写好了，照着去搜就行。";
-const STEP3 = "搜完点「已搜过没猫」，贝叶斯排除这一格，下一轮最优目标立刻刷新。";
+const STEP3 = "搜完点「已搜过没猫」，该格暂时降权，只给你换新任务。其他人在途任务不变。";
 
 let issues: ReturnType<typeof trackPageIssues>;
 

@@ -30,7 +30,15 @@
         </div>
       </header>
       <main id="area">
-        <div id="map-note"><strong id="map-title"></strong><div id="map-credits"></div></div>
+        <div id="map-note"><button id="map-title"></button><p id="flow-hint" class="flow-hint" role="status"></p><div id="map-credits"></div></div>
+        <div id="map-off" hidden><h2>当前为列表模式</h2><p>超过 400 格，已停用 3D 地图与落点。请按任务列表的格号分兵。</p></div>
+        <section id="fallback-panel" hidden aria-label="列表模式 · 区域列表">
+          <div class="heading"><h2>列表模式 · 区域列表</h2><span class="fallback-tag">3D 不可用</span></div>
+          <p id="compat-notice" role="status"></p>
+          <h3>模型估计较高的区域（按分兵排序）</h3>
+          <ol id="fallback-area-list"></ol>
+        </section>
+        <div id="audio-tools"><button id="sound-toggle" aria-pressed="false">音效</button><button id="music-toggle" aria-pressed="false">音乐</button></div>
         <div id="toast" class="glass" role="status" hidden></div>
       </main>
       <aside id="drawer" class="glass">
@@ -57,27 +65,38 @@
             </div>
           </details>
           <div class="heading"><h2>实时分兵</h2><span id="status-pill-text"></span></div>
-          <div id="task-list"></div>
+          <div id="task-list" data-clue-state="example"></div>
           <button class="primary" id="copy-dispatch">复制群聊分兵指令</button>
         </section>
         <section id="race-hud" hidden>
-          <div class="heading"><h2>双队实景赛跑</h2><button id="speed-btn">2× 速度</button></div>
+          <div class="heading"><h2>单局固定演示 · 仅展示机制</h2><button id="speed-btn">2× 速度</button></div>
           <p id="race-info"></p>
           <div class="team" id="bayes"><h3>PawBayes · 实线</h3><strong id="hud-bayes-time">0.0</strong> 分钟　已搜 <b id="hud-bayes-cells">0</b> 格</div>
           <div class="team" id="blind"><h3>盲搜队 · 虚线</h3><strong id="hud-blind-time">0.0</strong> 分钟　已搜 <b id="hud-blind-cells">0</b> 格</div>
+          <div id="race-evidence">
+            <h3>紧邻对照 · 多局模拟（3 小时内找到率）</h3>
+            <table><thead><tr><th>场景</th><th>盲搜</th><th>PawBayes</th></tr></thead>
+              <tbody><tr><th>综合校园</th><td>27.8%</td><td>40.8%</td></tr>
+              <tr><th>雨夜隐蔽</th><td>21.8%</td><td>37.8%</td></tr>
+              <tr><th>食堂扩散</th><td>42.8%</td><td>41.8%</td></tr></tbody>
+            </table>
+            <b>负例：食堂扩散场景 PawBayes 41.8% 低于盲搜 42.8%（低 1 个百分点）。</b>以上为项目既有多局对照记录，不是上方单局演示的统计，也不代表真实找回速度或平均表现。
+            <details><summary>与外部基准的差异</summary>21 项外部指标仅 3 项一致（仅人数），其余未复现。外部模拟口径不同，外部数据（盲搜 / PawBayes）：<div id="benchmark-reference"></div></details>
+          </div>
           <div class="row"><button id="race-main-btn" class="primary">启动双队赛跑</button><button id="race-reset-btn">重置</button></div>
           <div id="scorecard" role="status" hidden>
             <h3 id="score-title"></h3><p id="score-sub"></p>
-            <button id="score-again">再来一局</button> <button id="score-close">收起</button>
+            <button id="score-again">重播本局</button> <button id="score-close">收起</button>
           </div>
         </section>
         <section id="xray-drawer" hidden>
-          <div class="heading"><h2>Top-10 优先搜寻</h2><button id="xray-close">返回</button></div>
-          <div class="xray-row"><span>#</span><span>坐标</span><span>后验均值</span><span>95% CI</span></div>
+          <div class="heading"><h2>模型估计范围</h2><button id="xray-close">返回</button></div>
+          <p>圆点是均值，横条是 95% 可信区间。两处区间重叠时，实际排序可能相反。分兵还考虑路程和可发现性。</p>
+          <div class="xray-row"><span>#</span><span>地标与格号</span><span>均值</span><span>95% 范围</span></div>
           <div id="xray-top10"></div>
           <h3>Dirichlet · 参数变化</h3><div id="model-status"></div>
           <h3>诚实审计 · verifiedBenchmarks</h3>
-          <p>3/21 条基准复现挂起：外部模拟器未公开累计发现概率和移动耗时口径，保留原容差。模拟在 180 分钟封顶，超时未找到不计为找到，不换算加速倍数。</p>
+          <p>21 项外部指标仅 3 项一致，其余未复现：外部模拟器未公开累计发现概率和移动耗时口径，保留原容差。模拟在 180 分钟封顶，超时未找到不计为找到，不换算加速倍数。</p>
           <small>同构场景：校园漏水排查 · 户外应急搜救 · 园区设备巡检</small>
         </section>
       </aside>

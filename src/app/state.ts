@@ -44,6 +44,7 @@ export interface PresetState {
   decision: SiteSelectionDecision;
   observationCounts: Map<string, number>;
   excluded: Set<string>;
+  preferredTerrain: CandidateSite['terrain'] | null;
   totalObservations: number;
   logs: ObservationLogEntry[];
 }
@@ -72,21 +73,23 @@ function buildObservedCounts(
  */
 export function recomputeState(state: PresetState): void {
   const { candidates, terrain, field } = state;
-  const weights = candidates.map((candidate) => candidate.potential);
+  const weights = candidates.map(c => c.potential * (c.terrain === state.preferredTerrain ? 1.5 : 1));
   const counts = candidates.map((candidate) => state.observationCounts.get(candidate.id) ?? 0);
 
-  if (state.excluded.size > 0) {
+  if (state.excluded.size > 0 && state.excluded.size < candidates.length) {
     let excludedWeight = 0;
     let excludedCount = 0;
     const excludedPoints: CandidateSite[] = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
       if (state.excluded.has(candidate.id)) {
-        excludedWeight += weights[index];
-        excludedCount += counts[index];
+        // 空搜只做启发式降权，保留漏检可能性，不把该格概率置零。
+        const discount = 0.75;
+        excludedWeight += weights[index] * discount;
+        excludedCount += counts[index] * discount;
         excludedPoints.push(candidate);
-        weights[index] = 0;
-        counts[index] = 0;
+        weights[index] *= 1 - discount;
+        counts[index] *= 1 - discount;
       }
     }
 
@@ -162,6 +165,7 @@ export function createPresetState(preset: Preset, config: SimulationConfig): Pre
     }),
     observationCounts: new Map(),
     excluded: new Set(),
+    preferredTerrain: null,
     totalObservations: 0,
     logs: [],
   };
@@ -184,6 +188,7 @@ export function applyObservationCounts(
   totalAssigned: number,
 ): void {
   for (const entry of counts) {
+    if (entry.count > 0) state.excluded.delete(entry.label);
     state.observationCounts.set(
       entry.label,
       (state.observationCounts.get(entry.label) ?? 0) + entry.count,
@@ -205,6 +210,7 @@ export function excludeCell(state: PresetState, siteId: string): boolean {
 export function resetState(state: PresetState): void {
   state.observationCounts.clear();
   state.excluded.clear();
+  state.preferredTerrain = null;
   state.totalObservations = 0;
   state.logs = [];
   recomputeState(state);

@@ -24,7 +24,7 @@ import type {
 import {
   applyObservationCounts,
   createPresetState,
-  excludeCell,
+  excludeCell, recomputeState,
   type PresetState,
 } from '../app/state';
 import { compileObservationLocally, observationsToCounts } from '../ai/observationCompiler';
@@ -76,7 +76,22 @@ export interface CredibleRange {
   upper: number;
 }
 
-export interface DispatchTaskCard {
+export interface TaskIdentity {
+  taskId: string;
+  version: number;
+  row: number;
+  col: number;
+  landmarkTitle: string;
+  previous?: string;
+}
+
+export const gridLabel = (col: number, row: number) => `格(${col}, ${row})`;
+export const taskLocation = (task: TaskIdentity) => `${task.landmarkTitle} · ${gridLabel(task.col, task.row)}`;
+export const taskCode = (task: TaskIdentity) => `${task.taskId} / v${task.version}`;
+export const taskRoute = (task: TaskIdentity) => task.previous ? `${task.previous} → ${taskLocation(task)}` : taskLocation(task);
+let taskSequence = 0;
+
+export interface DispatchTaskCard extends TaskIdentity {
   /** 1 号位 ~ N 号位 */
   slotIndex: number;
   volunteerLabel: string;
@@ -98,6 +113,7 @@ export interface DispatchTaskCard {
   credibleInterval95: CredibleRange;
   /** 95% 置信区间宽度 upper - lower */
   ciWidth: number;
+  /** 95% 估计区间宽度对应的不确定性描述（不表示该点有猫概率高低） */
   confidenceBadge: ConfidenceBadge;
   /** 边际发现率（排序依据，纯函数由 Kernel A 输出计算） */
   marginalDiscoveryRate: number;
@@ -108,7 +124,7 @@ export interface DispatchTaskCard {
   excluded: boolean;
 }
 
-export interface ExcludedZone {
+export interface ExcludedZone extends TaskIdentity {
   slotIndex: number;
   siteId: string;
   row: number;
@@ -120,7 +136,7 @@ export interface ExcludedZone {
   elapsedMinutesAtClear: number;
 }
 
-export interface CatFoundSummary {
+export interface CatFoundSummary extends TaskIdentity {
   slotIndex: number;
   siteId: string;
   row: number;
@@ -164,11 +180,14 @@ export interface ClueFeedback {
   totalAssigned: number;
   unresolvedCount: number;
   accepted: boolean;
+  environment?: boolean;
   atRound: number;
 }
 
 export interface DispatchState {
   mode: WorkbenchMode;
+  version: number;
+  locked: boolean;
   presetId: string;
   presetName: string;
   volunteerCount: number;
@@ -211,13 +230,13 @@ export const QUICK_CLUE_CAPSULES: readonly QuickClueCapsule[] = [
   {
     id: 'rain_corridor',
     label: '刚下雨（偏车棚/连廊）',
-    text: '东侧车棚与连廊刚下雨看到一只躲雨的猫',
+    text: '刚下雨，优先检查车棚和连廊',
     terrainHint: 'corridor',
   },
   {
     id: 'canteen_closed',
     label: '食堂刚关门',
-    text: '食堂刚关门，后门垃圾站看到一只',
+    text: '食堂刚关门，优先检查食堂后门',
     terrainHint: 'cafeteria',
   },
   {
@@ -273,6 +292,8 @@ export function createDispatchState(options: CreateDispatchOptions = {}): Dispat
   }
   const state: DispatchState = {
     mode,
+    version: 0,
+    locked: false,
     presetId: preset.presetId,
     presetName: preset.name,
     volunteerCount: clampVolunteerCount(options.volunteerCount ?? DEFAULT_VOLUNTEER_COUNT),
@@ -359,8 +380,15 @@ function credibleRangeFor(kernel: PresetState, score: SiteScore): CredibleRange 
   return { level: 0.95, lower: score.posteriorMean, upper: score.posteriorMean };
 }
 
+export function siteTitle(kernel: PresetState, x: number, y: number): string {
+  const terrain = kernel.terrain.cells[y][x].terrain;
+  return payload.presets.includes(kernel.preset) ? getLandmarkOrFallback(y, x, terrain).title
+    : `自定义网格 · ${{ corridor: '连廊', shrub: '灌木', cafeteria: '食堂', playground: '操场' }[terrain]}`;
+}
+
 function buildCard(
   kernel: PresetState,
+  version: number,
   ranked: RankedCell,
   slotIndex: number,
 ): DispatchTaskCard {
@@ -370,13 +398,15 @@ function buildCard(
   const ciWidth = Math.max(0, interval.upper - interval.lower);
   return {
     slotIndex,
+    taskId: `T${String(++taskSequence).padStart(3, '0')}`,
+    version,
     volunteerLabel: `${slotIndex}号位`,
     siteId: score.siteId,
     row: score.y,
     col: score.x,
     zoneId: landmark.zoneId,
-    landmarkTitle: landmark.title,
-    searchTip: landmark.searchTip,
+    landmarkTitle: siteTitle(kernel, score.x, score.y),
+    searchTip: payload.presets.includes(kernel.preset) ? landmark.searchTip : '按格号核对位置，检查遮挡处与边缘。',
     terrainTag: landmark.terrainTag,
     walkMinutesFromCenter: landmark.walkMinutesFromCenter,
     terrain: score.terrain,
@@ -398,11 +428,13 @@ function buildCard(
  * 若剩余候选不足 N 个，返回剩余全部。
  */
 export function refreshDispatchCards(state: DispatchState): DispatchTaskCard[] {
-  const ranked = rankCellsByMarginalDiscovery(state.kernel);
-  const target = Math.min(state.volunteerCount, ranked.length);
+  const kept = state.cards.filter(c => state.locked && c.slotIndex <= state.volunteerCount && !state.kernel.excluded.has(c.siteId));
+  const usedCells = new Set(kept.map(c => c.siteId));
+  const usedZones = new Set(kept.map(c => c.zoneId));
+  const ranked = rankCellsByMarginalDiscovery(state.kernel, usedCells);
+  const target = Math.min(state.volunteerCount - kept.length, ranked.length);
   const chosen: RankedCell[] = [];
-  const usedCells = new Set<string>();
-  const usedZones = new Set<string>();
+  state.version++;
 
   // 第一遍：按边际发现率优先，尽量让每位志愿者落在地标不重叠的不同微生境。
   for (const entry of ranked) {
@@ -423,7 +455,15 @@ export function refreshDispatchCards(state: DispatchState): DispatchTaskCard[] {
     }
   }
 
-  state.cards = chosen.map((entry, index) => buildCard(state.kernel, entry, index + 1));
+  const cards = [...kept];
+  for (let slot = 1; slot <= state.volunteerCount && chosen.length; slot++) {
+    if (kept.some(c => c.slotIndex === slot)) continue;
+    const card = buildCard(state.kernel, state.version, chosen.shift()!, slot);
+    const old = state.cards.find(c => c.slotIndex === slot);
+    if (old && state.locked) card.previous = `${taskCode(old)} ${taskLocation(old)}`;
+    cards.push(card);
+  }
+  state.cards = cards.sort((a,b) => a.slotIndex - b.slotIndex);
   return state.cards;
 }
 
@@ -463,7 +503,9 @@ export function markTaskEmpty(state: DispatchState, slotIndex: number): Dispatch
   if (!state.clearedCellIds.includes(card.siteId)) {
     state.clearedCellIds.push(card.siteId);
   }
+  state.locked = true;
   state.excludedZones.push({
+    taskId: card.taskId, version: card.version,
     slotIndex,
     siteId: card.siteId,
     row: card.row,
@@ -493,7 +535,9 @@ export function markCatFound(state: DispatchState, slotIndex: number): DispatchS
   if (state.found) return state;
   const card = requireCard(state, slotIndex);
   state.elapsedMinutes = roundMinutes(state.elapsedMinutes + card.traversalCostMinutes);
+  state.version++;
   state.found = {
+    taskId: card.taskId, version: card.version,
     slotIndex,
     siteId: card.siteId,
     row: card.row,
@@ -561,6 +605,7 @@ export function applyClueInput(state: DispatchState, text: string): ClueFeedback
   const accepted = resolution.totalAssigned > 0 && resolution.counts.length > 0;
   if (!state.found && accepted) {
     applyObservationCounts(state.kernel, resolution.counts, resolution.totalAssigned);
+    state.clearedCellIds = [...state.kernel.excluded];
     refreshDispatchCards(state);
   }
   const feedback: ClueFeedback = {
@@ -584,25 +629,26 @@ export function applyQuickClue(state: DispatchState, idOrLabel: string): ClueFee
   if (!capsule) {
     throw new Error(`dispatchController: 未知快捷胶囊 "${idOrLabel}"`);
   }
+  if (capsule.id === 'rain_corridor' || capsule.id === 'canteen_closed') {
+    const feedback: ClueFeedback = {
+      text: capsule.text, compiled: compileObservationLocally(capsule.text),
+      counts: [], totalAssigned: 0, unresolvedCount: 0, environment: true,
+      accepted: !state.found, atRound: state.round,
+    };
+    if (!state.found) {
+      state.kernel.preferredTerrain = capsule.terrainHint!;
+      recomputeState(state.kernel);
+      refreshDispatchCards(state);
+      state.lastClue = feedback;
+    }
+    return feedback;
+  }
   return applyClueInput(state, capsule.text);
 }
 
 /* -------------------------------------------------------------------------- */
 /* 微信群分兵指令文本                                                          */
 /* -------------------------------------------------------------------------- */
-
-function dispatchTagText(card: DispatchTaskCard): string {
-  switch (card.terrainTag) {
-    case '高隐蔽灌木':
-      return `${card.confidenceBadge}·高隐蔽`;
-    case '避雨车棚':
-      return `${card.confidenceBadge}·防雨躲藏点`;
-    case '食物热区':
-      return `${card.confidenceBadge}·食物热区`;
-    default:
-      return `${card.confidenceBadge}·人流通道`;
-  }
-}
 
 /**
  * 纯函数：按当前调度状态生成可直接粘贴进微信群的纯文本分兵指令。
@@ -611,34 +657,27 @@ export function buildWeChatDispatchText(state: DispatchState): string {
   const lines: string[] = [];
   if (state.found) {
     lines.push(
-      `【PawBayes 寻猫成功｜${state.clockLabel}】已在【${state.found.landmarkTitle}】找到猫`,
+      `【PawBayes 寻猫成功 v${state.version}｜${state.clockLabel}】${state.found.slotIndex}号位 ${taskCode(state.found)} 已在【${taskLocation(state.found)}】找到猫`,
     );
     lines.push(
-      `用时 ${state.found.elapsedMinutes} 分钟 · 第 ${state.found.rounds} 轮 · 已排除 ${state.found.excludedCount} 处`,
+      `累计任务估时 ${state.found.elapsedMinutes} 分钟 · 第 ${state.found.rounds} 轮 · 空搜 ${state.found.excludedCount} 次`,
     );
     lines.push('收队！感谢各位志愿者，留意猫咪是否再次受惊跑开。');
     return lines.join('\n');
   }
 
-  lines.push(`【PawBayes 寻猫第 ${state.round} 轮分兵｜${state.clockLabel}】`);
+  lines.push(`【PawBayes 寻猫第 ${state.round} 轮分兵 v${state.version}｜${state.clockLabel}】`);
   if (state.cards.length === 0) {
     lines.push('· 当前没有待分配卡位（候选区域已全部排查）');
   } else {
     for (const card of state.cards) {
       lines.push(
-        `· ${card.slotIndex}号位：去【${card.landmarkTitle}】（${dispatchTagText(card)}｜${card.searchTip}）`,
+        `· ${card.volunteerLabel} ${taskCode(card)}：去【${taskLocation(card)}】${card.previous ? `（原任务 ${card.previous} 已空搜）` : ''}。${card.searchTip}`,
       );
     }
   }
-  const excludedCounts = new Map<string, number>();
-  for (const zone of state.excludedZones) {
-    excludedCounts.set(zone.landmarkTitle, (excludedCounts.get(zone.landmarkTitle) ?? 0) + 1);
-  }
-  const activeTitles = new Set(state.cards.map((card) => card.landmarkTitle));
-  const excludedTitles = [...excludedCounts.keys()].map((title) =>
-    activeTitles.has(title) ? `${title}（已清查 ${excludedCounts.get(title)} 格，同地标仍有待查格）` : title,
-  );
-  lines.push(`已排除：${excludedTitles.length > 0 ? excludedTitles.join('、') : '暂无'}`);
-  lines.push('搜完没看到直接在群里报“无”，我这边点排除立刻发下一轮！');
+  const last = state.excludedZones.at(-1);
+  if (last) lines.push(`最近空搜：${last.slotIndex}号位 ${taskCode(last)} ${taskLocation(last)}，有新线索可复查。`);
+  lines.push('任务编号未变请继续原任务。搜完请报「号位 + 任务编号 + 格号 + 未见或找到」。');
   return lines.join('\n');
 }

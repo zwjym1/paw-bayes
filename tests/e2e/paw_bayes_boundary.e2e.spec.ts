@@ -120,7 +120,7 @@ test.describe("PawBayes 边界与异常验收", () => {
     for (const row of snap.topN) {
       expect(row.x).toBeGreaterThanOrEqual(7);
     }
-    expect(snap.cards.every((card) => card.confidenceBadge === "高把握")).toBe(true);
+    expect(snap.cards.every((card) => card.confidenceBadge === "估计范围较窄")).toBe(true);
 
     await openXray(page);
     await expect(page.locator("#xray-top10 .xray-row")).toHaveCount(10);

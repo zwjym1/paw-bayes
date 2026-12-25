@@ -277,6 +277,10 @@ function simulateTeamDetection(
   return { foundTime, foundSegment, events, completionTimes };
 }
 
+/**
+ * 单局固定种子模拟：只展示调度与发现机制，以及两队在同一局里的单次走位/发现过程。
+ * 结果是这一局的单个样本，不代表真实找回速度或平均表现，不能当作多局统计使用。
+ */
 export function buildRacePlan(
   state: PresetState,
   config: SimulationConfig,
@@ -366,9 +370,7 @@ export function buildRacePlan(
   const ratio =
     bayes.foundTime !== null && bayes.foundTime > 0 && blind.foundTime !== null
       ? blind.foundTime / bayes.foundTime
-      : bayes.foundTime !== null && bayes.foundTime > 0
-        ? horizonMin / bayes.foundTime
-        : null;
+      : null;
 
   const foundTick =
     bayes.foundTime !== null
@@ -395,8 +397,9 @@ export function buildRacePlan(
 
 /**
  * 固定演示赛跑：每次都用默认演示预设（校园综合）的固定演示初始局 + 固定种子重新生成。
- * 演示初始局复刻默认演示脚本（11 条累计观测 + 排除 1 处），保证赛果恒为
- * PawBayes 12.0 分钟找到 / 盲搜队 180 分钟超时，不受评委当前线索、销项或预设切换影响。
+ * 固定输入和种子，赛果由本次模型计算产生，不读取实战任务。
+ * 单局固定演示仅用于展示机制，不能当作真实找回速度、平均表现或多局统计；
+ * 多局对照数据（含食堂扩散负例）见赛跑面板中的既有多局记录。
  */
 export function buildDemoRacePlan(
   payload: Pick<PawBayesPayload, 'presets' | 'simulationConfig'>,

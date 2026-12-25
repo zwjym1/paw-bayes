@@ -2,7 +2,7 @@
  * 校园地标翻译层（纯函数，无副作用）。
  *
  * 将 Kernel A 的 10×10 网格 (row, col) 翻译为校园室外微生境人话地标，
- * 彻底隔离室内居家措辞；并提供 95% CI 宽窄 → 实战口语把握标签。
+ * 彻底隔离室内居家措辞；并提供 95% CI 宽窄 → 不确定性描述标签。
  *
  * 坐标约定: row = y (北→南 0..9), col = x (西→东 0..9)，cell id = cell_<col>_<row>。
  */
@@ -11,7 +11,8 @@ import type { TerrainType } from '../types/pawBayes';
 
 export type TerrainTag = '食物热区' | '高隐蔽灌木' | '避雨车棚' | '人流通道';
 
-export type ConfidenceBadge = '高把握' | '范围适中' | '范围较散';
+/** 描述 95% 估计区间宽窄（估计不确定性），不表示该点有猫概率的高低。 */
+export type ConfidenceBadge = '估计范围较窄' | '估计范围适中' | '估计范围较宽';
 
 export const TERRAIN_TAGS: readonly TerrainTag[] = [
   '食物热区',
@@ -207,7 +208,7 @@ export const LANDMARK_ZONES: readonly LandmarkZone[] = [
   },
 ];
 
-/** 95% 置信区间宽度阈值（宽度越小把握越高）。 */
+/** 95% 置信区间宽度阈值（宽度越窄，估计不确定性越低；与均值高低无关）。 */
 export const CONFIDENCE_CI_THRESHOLDS = {
   high: 0.08,
   medium: 0.12,
@@ -296,17 +297,17 @@ export function getLandmarkOrFallback(
 }
 
 /**
- * 将 95% 置信区间宽度翻译为实战口语标签：
- * - ≤ 0.08 → 高把握
- * - ≤ 0.12 → 范围适中
- * - > 0.12 → 范围较散
- * 非法/非有限宽度按“范围较散”处理，避免 UI 崩溃。
+ * 将 95% 估计区间宽度翻译为不确定性描述（不评价该点有猫概率高低）：
+ * - ≤ 0.08 → 估计范围较窄
+ * - ≤ 0.12 → 估计范围适中
+ * - > 0.12 → 估计范围较宽
+ * 非法/非有限宽度按“估计范围较宽”处理，避免 UI 崩溃。
  */
 export function formatConfidenceBadge(ciWidth: number): ConfidenceBadge {
-  if (!Number.isFinite(ciWidth) || ciWidth < 0) return '范围较散';
-  if (ciWidth <= CONFIDENCE_CI_THRESHOLDS.high) return '高把握';
-  if (ciWidth <= CONFIDENCE_CI_THRESHOLDS.medium) return '范围适中';
-  return '范围较散';
+  if (!Number.isFinite(ciWidth) || ciWidth < 0) return '估计范围较宽';
+  if (ciWidth <= CONFIDENCE_CI_THRESHOLDS.high) return '估计范围较窄';
+  if (ciWidth <= CONFIDENCE_CI_THRESHOLDS.medium) return '估计范围适中';
+  return '估计范围较宽';
 }
 
 /** 列出全部地标分区（UI 图例/配色使用）。 */

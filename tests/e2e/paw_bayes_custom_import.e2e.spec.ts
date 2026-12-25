@@ -294,6 +294,9 @@ test.describe("PawBayes 自定义地形导入验收", () => {
     }
     await expect(page.locator("#task-list .task")).toHaveCount(3);
     await expect(page.locator("#task-list .task h3").first()).toContainText("自定义网格");
+    await expect(page.locator('#scene-canvas')).toBeHidden();
+    await expect(page.locator('#map-off')).toBeVisible();
+    await expect(page.locator('[data-pin="sight"]')).toBeDisabled();
 
     await openXray(page);
     await expect(page.locator("#xray-top10 .xray-row")).toHaveCount(10);

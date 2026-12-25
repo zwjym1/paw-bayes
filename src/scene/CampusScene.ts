@@ -95,7 +95,7 @@ function makeTextLabel(
     ctx.font = `700 ${Math.round(height * 0.5)}px "Cascadia Mono", "Segoe UI", "Microsoft YaHei", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, width / 2, height / 2 + 1);
+    ctx.fillText(text, width / 2, height / 2 + 1, width - 28);
     texture.needsUpdate = true;
   };
   return { sprite, draws };
@@ -140,6 +140,7 @@ export class CampusScene {
     beam: THREE.Mesh;
     outer: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
     label: THREE.Sprite;
+    draws: LabelHandle['draws'];
     targetCell: THREE.Vector3;
     baseY: number;
     phase: number;
@@ -190,12 +191,26 @@ export class CampusScene {
 
     this.width = terrain.width;
     this.height = terrain.height;
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: false,
-      powerPreference: 'high-performance',
-    });
+    // 先用离屏 canvas 探测 WebGL：失败时直接抛出，避免 WebGLRenderer 内部 console.error 与半初始化。
+    const probe = document.createElement('canvas');
+    const probeGl = probe.getContext('webgl2') ?? probe.getContext('webgl');
+    if (!probeGl || probeGl.isContextLost()) {
+      throw new Error('campus-scene: WebGL 不可用（浏览器或设备无法创建 WebGL 上下文）');
+    }
+    probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+    } catch (error) {
+      // 交由上层切换列表模式；场景内不继续初始化半成品资源。
+      throw new Error(`campus-scene: WebGL 不可用（${error instanceof Error ? error.message : String(error)}）`);
+    }
+    this.renderer = renderer;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.lastViewportW = window.innerWidth;
@@ -249,6 +264,10 @@ export class CampusScene {
     this.lastFrameMs = performance.now();
     const loop = (now: number): void => {
       if (this.disposed) return;
+      if (this.canvas.hidden) {
+        this.rafId = requestAnimationFrame(loop);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
       this.lastFrameMs = now;
       this.realTime += dt;
@@ -369,7 +388,7 @@ export class CampusScene {
   private buildTopBeacons(): void {
     for (let rank = 0; rank < MAX_VOLUNTEER_COUNT; rank += 1) {
       const group = new THREE.Group();
-      const color = rank === 0 ? 0xffd45c : rank === 1 ? 0xff8a5c : 0x67e8c7;
+      const color = ROUTE_COLORS[rank];
       const ring = new THREE.Mesh(this.track(new THREE.TorusGeometry(.285,.014,6,48)),
         this.track(new THREE.MeshBasicMaterial({color,transparent:true,depthWrite:false,depthTest:false})));
       ring.rotation.x = Math.PI/2;
@@ -386,10 +405,10 @@ export class CampusScene {
         })));
       const beam = new THREE.Mesh(this.track(new THREE.CylinderGeometry(.009,.014,1,6)),
         this.track(new THREE.MeshBasicMaterial({color,transparent:true,depthTest:false,depthWrite:false,opacity:.9})));
-      const label = makeTextLabel(96,96,.51,.51);
+      const label = makeTextLabel(320,96,1.7,.51);
       this.track(label.sprite.material.map!);
       this.track(label.sprite.material);
-      label.draws(String(rank+1),'#'+new THREE.Color(color).getHexString());
+      label.sprite.center.y = 0;
       group.add(ring,outer,beam,label.sprite);
       ring.renderOrder=outer.renderOrder=beam.renderOrder=11;
       group.visible = false;
@@ -400,6 +419,7 @@ export class CampusScene {
         beam,
         outer,
         label: label.sprite,
+        draws: label.draws,
         targetCell: new THREE.Vector3(),
         baseY: 0.1,
         phase: rank * 1.4,
@@ -438,6 +458,7 @@ export class CampusScene {
     const sample = (x:number,y:number) => grid[THREE.MathUtils.clamp(y,0,this.height-1)][THREE.MathUtils.clamp(x,0,this.width-1)].effectivePotential;
     const lines:number[]=[];
     for (const {x,y} of this.terrain.flatCells) {
+      if (x % 2 || y % 2) continue;
       const a=sample(x+1,y)-sample(x-1,y), b=sample(x,y+1)-sample(x,y-1);
       const length=Math.hypot(a,b);
       if (!length) continue;
@@ -452,7 +473,7 @@ export class CampusScene {
       previous.geometry.dispose();
       previous.geometry=geometry;
     } else {
-      this.arrows.add(new THREE.LineSegments(geometry,this.track(new THREE.LineBasicMaterial({color:0x94fff3}))));
+      this.arrows.add(new THREE.LineSegments(geometry,this.track(new THREE.LineBasicMaterial({color:0x94fff3,transparent:true,opacity:.48}))));
     }
   }
 
@@ -510,11 +531,11 @@ export class CampusScene {
   }
 
   private rebuildRoutes(state: DispatchState): void {
-    const targets = state.cards.slice(0, Math.min(3,this.tasks));
+    const targets = state.cards;
     const start = state.kernel.preset.initialSighting;
     for (let index = 0; index < this.routeEntries.length; index += 1) {
       const entry = this.routeEntries[index];
-      const target = targets[index];
+      const target = targets.find(c => c.slotIndex === index + 1 && this.slots.has(c.slotIndex));
       if (!target || (start.x === target.col && start.y === target.row)) {
         if (entry.active) {
           entry.line.geometry.dispose();
@@ -790,20 +811,20 @@ export class CampusScene {
   /* 对外状态同步                                                            */
   /* ---------------------------------------------------------------------- */
 
-  private tasks = 0;
+  private slots = new Set<number>();
 
   hover(slot: number): void {
     this.topBeacons.forEach((beacon,i) => {
       const focused = slot === i+1;
-      beacon.group.visible = i < this.tasks && (i < 3 || focused);
+      beacon.group.visible = this.slots.has(i + 1);
       beacon.group.scale.setScalar(focused ? 1.28 : 1);
-      beacon.label.scale.setScalar(focused ? .6 : .51);
+      beacon.label.renderOrder = focused ? 25 : 20;
     });
   }
 
   setState(dispatch: DispatchState, animate = true): void {
     const { kernel: state, cards, mode } = dispatch;
-    this.tasks = mode === 'command' && !dispatch.found ? cards.length : 0;
+    this.slots = new Set(mode === 'command' && !dispatch.found ? cards.map(c => c.slotIndex) : []);
     this.hover(0);
     this.stateRef.current = state;
     if (state.field!==this.field) {
@@ -814,18 +835,19 @@ export class CampusScene {
     const max=Math.max(...mean,1e-12);
     labels.forEach((id,i)=>{
       const view=this.cellViews.get(id)!;
-      view.target=state.excluded.has(id) ? 0 : mean[i]/max;
+      view.target=mean[i]/max;
       if (!animate) view.heat=view.target;
     });
     this.terrain.flatCells.forEach((cell,i)=>this.stamps.children[i].visible=state.excluded.has(cell.id));
     this.topBeacons.forEach((beacon,rank)=>{
-      const item=cards[rank];
+      const item=cards.find(c => c.slotIndex === rank + 1);
       if (!item) return;
       const {col:x,row:y,ciWidth}=item;
+      beacon.draws(`${item.slotIndex} · 格(${x}, ${y})`, '#' + ROUTE_COLORS[rank].toString(16));
       beacon.outer.material.uniforms.spread.value=Math.min(1,ciWidth/.22);
       beacon.targetCell.set(this.worldX(x),.16,this.worldZ(y));
       beacon.baseY=this.buildingBaseAt(x,y);
-      if (!animate || rank >= 3) beacon.group.position.copy(beacon.targetCell);
+      if (!animate) beacon.group.position.copy(beacon.targetCell);
     });
     this.rebuildRoutes(dispatch);
     this.setModes({xray: mode==='xray'});
@@ -1001,7 +1023,7 @@ export class CampusScene {
       view.heat+=(view.target-view.heat)*(1-Math.exp(-dt*7));
       const {cell,heat,tile,halo,mist}=view;
       const excluded=state?.excluded.has(cell.id);
-      const intensity=Math.sqrt(heat);
+      const intensity=tactical ? heat * heat : Math.sqrt(heat);
       halo.visible=!tactical && heat>.001;
       halo.material.opacity=.52*intensity;
       mist.visible=!tactical && heat>.13;

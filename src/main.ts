@@ -5,9 +5,11 @@ import { top3HitRate, POTENTIAL_WEIGHT } from './app/state';
 import {
   applyClueInput, applyQuickClue, buildWeChatDispatchText, createDispatchState,
   markCatFound, markTaskEmpty, setVolunteerCount, setWorkbenchMode,
-  QUICK_CLUE_CAPSULES, MAX_VOLUNTEER_COUNT, type WorkbenchMode,
+  QUICK_CLUE_CAPSULES, MAX_VOLUNTEER_COUNT, type WorkbenchMode, type DispatchState,
 } from './domain/dispatchController';
-import { getLandmarkOrFallback } from './domain/campusLandmarks';
+import { taskLocation, taskCode, gridLabel, siteTitle, taskRoute } from './domain/dispatchController';
+import { Sfx } from './audio/sfx';
+const audio = new Sfx();
 import {
   CustomPresetValidationError,
   parseCustomPresetText,
@@ -24,7 +26,7 @@ const CUSTOM_ID = 'custom';
 /** 自定义网格超过该格数时不在 3D 视图重建瓦片，只更新模型与分兵/透视面板。 */
 const CUSTOM_SCENE_CELL_LIMIT = 400;
 let customParsed: ParsedCustomPreset | null = null;
-const pinTexts = { sight: '看到一只', feed: '投喂点来了两只', meow: '刚听到叫声' };
+const pinTexts = { sight: '看到一只', feed: '投喂点', meow: '刚听到叫声' };
 type PinKind = keyof typeof pinTexts;
 const lifecycle = new AbortController();
 const { signal } = lifecycle;
@@ -64,7 +66,7 @@ function newSession(presetId: string, volunteerCount?: number) {
       })
     : createDispatchState({ presetId, volunteerCount });
   if (presetId === CUSTOM_ID) next.presetId = CUSTOM_ID;
-  return { dispatch: next, changes: [] as string[], sighting: '' };
+  return { dispatch: next, changes: [] as string[], sighting: '', hasRealClue: false };
 }
 let session = newSession(payload.presets[0].presetId);
 let dispatch = session.dispatch;
@@ -80,12 +82,70 @@ function toast(message = ''): void {
   if (message) toastTimer = window.setTimeout(() => $('toast').hidden = true, 2800);
 }
 
-const { CampusScene } = await import('./scene/CampusScene');
-let scene = new CampusScene(canvas, dispatch.kernel.terrain, dispatch.kernel.field, (x, y) => {
-  if (dispatch.mode !== 'race') dropPin(activePin ?? 'sight', x, y);
-});
-let sceneSignature = 'builtin';
-let sceneInSync = true;
+interface SceneHandle {
+  dispose(): void;
+  resize(area: DOMRect): void;
+  setModes(modes: { radar?: boolean; xray?: boolean; follow?: boolean }): void;
+  hover(slot: number): void;
+  setState(dispatch: DispatchState, animate?: boolean): void;
+  spawnRipple(x: number, y: number, color?: number, growth?: number, duration?: number): void;
+  triggerFoundRipple(x: number, y: number): void;
+  pickCell(clientX: number, clientY: number): { x: number; y: number } | null;
+  projectCell(x: number, y: number): { x: number; y: number };
+  resetRace(): void;
+  startRace(plan: RacePlan): void;
+  setRaceTime(time: number, finished: boolean): void;
+  getDebugStats(): { geometries: number; textures: number; calls: number; triangles: number };
+}
+
+/** WebGL 不可用时的空场景：保留列表、任务卡、回报与赛跑计时等非 3D 能力。 */
+function createFallbackScene(): SceneHandle {
+  return {
+    dispose() {},
+    resize() {},
+    setModes() {},
+    hover() {},
+    setState() {},
+    spawnRipple() {},
+    triggerFoundRipple() {},
+    pickCell: () => null,
+    projectCell: () => ({ x: 0, y: 0 }),
+    resetRace() {},
+    startRace() {},
+    setRaceTime() {},
+    getDebugStats: () => ({ geometries: 0, textures: 0, calls: 0, triangles: 0 }),
+  };
+}
+
+type CampusSceneModule = typeof import('./scene/CampusScene');
+let SceneCtor: CampusSceneModule['CampusScene'] | null = null;
+let sceneAvailable = false;
+let sceneFallbackReason = '';
+let scene: SceneHandle = createFallbackScene();
+
+function describeSceneError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return /webgl/i.test(message) ? '当前环境不支持 WebGL' : `3D 初始化失败：${message}`;
+}
+
+try {
+  const { CampusScene } = await import('./scene/CampusScene');
+  SceneCtor = CampusScene;
+  try {
+    scene = new CampusScene(canvas, dispatch.kernel.terrain, dispatch.kernel.field, (x, y) => {
+      if (dispatch.mode !== 'race') dropPin(activePin ?? 'sight', x, y);
+    });
+    sceneAvailable = true;
+  } catch (error) {
+    sceneFallbackReason = describeSceneError(error);
+    scene = createFallbackScene();
+  }
+} catch (error) {
+  sceneFallbackReason = describeSceneError(error);
+  scene = createFallbackScene();
+}
+let sceneSignature = sceneAvailable ? 'builtin' : 'unavailable';
+let sceneInSync = sceneAvailable;
 function currentTerrainSignature(): string {
   if (dispatch.presetId !== CUSTOM_ID) return 'builtin';
   const { width, height, flatCells } = dispatch.kernel.terrain;
@@ -93,6 +153,10 @@ function currentTerrainSignature(): string {
   return `custom:${width}x${height}:${layout}`;
 }
 function ensureSceneForCurrent(): void {
+  if (!sceneAvailable || !SceneCtor) {
+    sceneInSync = false;
+    return;
+  }
   const signature = currentTerrainSignature();
   if (signature === sceneSignature) {
     sceneInSync = true;
@@ -105,13 +169,21 @@ function ensureSceneForCurrent(): void {
     return;
   }
   scene.dispose();
-  scene = new CampusScene(
-    canvas,
-    terrain,
-    dispatch.kernel.field,
-    (x, y) => { if (dispatch.mode !== 'race') dropPin(activePin ?? 'sight', x, y); },
-    !isCustom,
-  );
+  try {
+    scene = new SceneCtor(
+      canvas,
+      terrain,
+      dispatch.kernel.field,
+      (x, y) => { if (dispatch.mode !== 'race') dropPin(activePin ?? 'sight', x, y); },
+      !isCustom,
+    );
+  } catch (error) {
+    sceneFallbackReason = describeSceneError(error);
+    sceneAvailable = false;
+    scene = createFallbackScene();
+    sceneInSync = false;
+    return;
+  }
   sceneSignature = signature;
   sceneInSync = true;
   resize();
@@ -140,6 +212,44 @@ function collapse(closed: boolean): void {
   resize();
 }
 
+function renderFlowState(): void {
+  const hint = $('flow-hint');
+  const hasRealClue = session.hasRealClue;
+  $('task-list').dataset.clueState = hasRealClue ? 'live' : 'example';
+  hint.dataset.state = hasRealClue ? 'live' : 'example';
+  if (dispatch.found) {
+    hint.innerHTML = '<span class="state-badge is-live">实际线索</span> 本次行动已结束，可点「开始新行动」重新开始。';
+  } else if (hasRealClue) {
+    hint.innerHTML = '<span class="state-badge is-live">实际线索</span> 任务卡已按你提供的线索与空搜记录更新，继续按卡搜寻并回报。';
+  } else {
+    hint.innerHTML = '<span class="state-badge is-example">预设示例</span> 还没有你提供的线索：请先点地图左上角「先标记最后目击点」，或展开「快速开局」把「最后目击点」图钉拖到地图上，再按卡搜寻与回报；当前任务卡只是示例。';
+  }
+}
+
+function renderFallbackPanel(): void {
+  const panel = $('fallback-panel');
+  if (sceneAvailable) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  $('compat-notice').textContent =
+    `当前设备或浏览器无法创建 3D/WebGL 场景（${sceneFallbackReason || 'WebGL 不可用'}），已自动切换为列表模式。` +
+    '区域列表、分兵任务卡与 X-Ray 透视仍可正常使用，可按「看区域 → 分任务 → 回报」完成搜寻。';
+  const { kernel, cards, found } = dispatch;
+  const taskBySite = new Map(cards.map(card => [card.siteId, card]));
+  $('fallback-area-list').innerHTML = kernel.decision.topN.map(score => {
+    const { x, y, posteriorMean: mean, rank, siteId } = score;
+    const { lower, upper } = score.credibleInterval ?? { lower: mean, upper: mean };
+    const card = found ? undefined : taskBySite.get(siteId);
+    return `<li class="fallback-area${card ? ' is-task' : ''}${kernel.excluded.has(siteId) ? ' is-cleared' : ''}" data-site="${siteId}">
+      <span class="rank">${rank}</span>
+      <span class="place">${escapeHtml(siteTitle(kernel, x, y))}<small>${gridLabel(x, y)} · 均值 ${percent(mean)} · 95% 范围 ${percent(lower)} – ${percent(upper)}</small></span>
+      ${card ? `<span class="slot-tag">${card.volunteerLabel}</span>` : ''}
+    </li>`;
+  }).join('');
+}
+
 function renderTasks(): void {
   const { cards, found, round, excludedZones, volunteerCount, presetId, kernel } = dispatch;
   const index = payload.presets.findIndex(p => p.presetId === presetId);
@@ -155,20 +265,21 @@ function renderTasks(): void {
     `<button class="preset-btn${index === i ? ' is-active' : ''}" data-preset-id="${preset.presetId}" aria-pressed="${index === i}">${presetNames[i]}</button>`).join('') + customButton;
   $('people').innerHTML = '志愿者' + Array.from({length: MAX_VOLUNTEER_COUNT}, (_, i) =>
     `<button data-count="${i+1}" aria-pressed="${volunteerCount === i+1}" ${found ? 'disabled' : ''}>${i+1}</button>`).join('');
-  $('status-pill-text').textContent = `第 ${round} 轮 · 已排查 ${excludedZones.length} 处`;
+  $('status-pill-text').textContent = `v${dispatch.version} · 第 ${round} 轮 · 空搜 ${excludedZones.length} 次`;
   $('copy-dispatch').textContent = found ? '复制群聊收队通知' : '复制群聊分兵指令';
   if (found) {
-    $('task-list').innerHTML = `<article><h2>找到猫了！</h2><p>${found.slotIndex}号位 · ${found.landmarkTitle}</p>
-      <p>第 ${found.rounds} 轮 · 用时 ${found.elapsedMinutes} 分钟 · 排查 ${found.excludedCount} 处</p>
+    $('task-list').innerHTML = `<article class="success"><h2>找到猫了！</h2><p>${found.slotIndex}号位 · ${taskCode(found)} · ${taskLocation(found)}</p>
+      <p>第 ${found.rounds} 轮 · 累计任务估时 ${found.elapsedMinutes} 分钟 · 空搜 ${found.excludedCount} 次</p>
       <button id="restart">开始新行动</button></article>`;
     return;
   }
   $('task-list').innerHTML = cards.map(c => `<article class="task" data-slot="${c.slotIndex}" data-site="${c.siteId}">
-    <h3><span class="slot">${c.volunteerLabel}</span> · ${c.landmarkTitle}</h3>
-    <div class="meta"><span class="badge">${c.confidenceBadge}</span> ${c.terrainTag} <span>步行 ${c.walkMinutesFromCenter} 分钟</span></div>
+    <h3><span class="slot">${c.volunteerLabel}</span> 去${c.landmarkTitle} <strong>${gridLabel(c.col,c.row)}</strong></h3>
+    <div class="meta"><b>${taskCode(c)}</b><span class="badge" title="95% 估计区间宽度 ${(c.ciWidth * 100).toFixed(2)} 个百分点；仅描述估计不确定性，不表示该点有猫概率高低">${c.confidenceBadge}</span>${isCustom ? '' : `<span>${c.terrainTag}</span>`}<span>${isCustom ? '按格号定位' : `中心步行约 ${c.walkMinutesFromCenter} 分钟`}</span></div>
+    ${c.previous ? `<small class="from">上次未见：${c.previous}</small>` : ''}
     <p>${c.searchTip}</p>
     <div class="row"><button data-empty="${c.slotIndex}">已搜过没猫（换下一处）</button><button data-found="${c.slotIndex}">找到猫了</button></div>
-  </article>`).join('') || '<p>已排查所有地点</p><button id="restart">开始新行动</button>';
+  </article>`).join('') || '<p>本轮已全部搜过，仍有漏检可能。可补充新目击，或重新分兵复查。</p><button id="restart">开始新行动</button>';
 }
 
 const percent = (x: number) => `${(x * 100).toFixed(2)}%`;
@@ -202,7 +313,7 @@ function renderXray(): void {
     const { x, y, posteriorMean: mean, rank, siteId } = score;
     const { lower, upper } = score.credibleInterval ?? { lower: mean, upper: mean };
     const interval = `${percent(lower)} – ${percent(upper)}`;
-    return `<div class="xray-row" data-site="${siteId}"><span>${rank}</span><span title="${escapeHtml(getLandmarkOrFallback(y, x, score.terrain).title)}">(${x}, ${y})</span>
+    return `<div class="xray-row" data-site="${siteId}"><span>${rank}</span><span title="${escapeHtml(siteTitle(kernel,x,y))}">${escapeHtml(siteTitle(kernel,x,y))}<small>${gridLabel(x,y)} · ${interval}</small></span>
       <b>${percent(mean)}</b><span class="ci" title="${interval}" aria-label="95% CI ${interval}">
       <i style="left:${percent(lower / scale)};width:${percent((upper-lower) / scale)}"></i><em style="left:${percent(mean / scale)}"></em></span></div>`;
   }).join('');
@@ -220,7 +331,7 @@ function renderXray(): void {
     <div class="norm-row"><span>Σ 后验均值</span><strong id="norm-sum">${meanSum.toFixed(12)}</strong><strong id="norm-status" class="${normalizedOk ? 'ok' : 'bad'}">${normalizedOk ? '= 1 ✓' : '≠ 1'}</strong></div>
     <div id="zero-hint">${zeroHint}</div>
     <div>势场权重 ${POTENTIAL_WEIGHT} · βfood ${preset.betaFood} / βhide ${preset.betaHide}</div>
-    <div>Top-3 命中率 ${percent(top3HitRate(kernel))}</div>
+    <div>前三格模型估计概率质量 ${percent(top3HitRate(kernel))}，不是实测找到率。空搜按启发式暂时降权。</div>
     <div class="changes">${session.changes.slice().reverse().join('<br>') || '尚无线索更新'}</div>`;
   xrayCache = {
     prior,
@@ -250,16 +361,27 @@ function refresh(animate = true): void {
   $('xray-drawer').hidden = mode !== 'xray';
   $('xray-drawer').classList.toggle('is-open', mode === 'xray');
   document.querySelectorAll<HTMLInputElement>('footer input, footer button, .pin-btn').forEach(btn => btn.disabled = !!found);
-  if (mode === 'command') renderTasks();
+  if (mode === 'command') { renderTasks(); renderFlowState(); }
   if (mode === 'xray') renderXray();
   if (mode === 'race') {
     const demoPreset = payload.presets.find(p => p.presetId === DEMO_RACE_PRESET_ID) ?? payload.presets[0];
-    $('race-info').textContent = `固定演示局（${demoPreset.name}）· 每队 ${demoPreset.numVolunteers} 人 · 同一只虚拟橘猫 · 限时 ${payload.simulationConfig.horizonMin} 分钟。赛跑演示基于固定初始局，不受当前线索与排除状态影响。`;
+    $('race-info').textContent = `${demoPreset.name} · 每队 ${demoPreset.numVolunteers} 人。单局固定演示只展示调度与发现机制，不代表真实找回速度或平均表现；固定种子和线索，与实战分兵无关。猫按同一后验采样、沿相近势场移动，两队独立抽样判定发现。超时不换算提速倍数。`;
+    $('benchmark-reference').textContent = payloadJson.verifiedBenchmarks.map(b => `${b.name} ${b.base_3h_rate_pct}% / ${b.ours_3h_rate_pct}%`).join('；');
   }
-  $('map-title').textContent = mode === 'race' ? '策略对比 · 拖动旋转，滚轮缩放' : found ? '行动结束' :
-    session.sighting ? `最后目击点 · ${session.sighting}` : '点击地图标记最后目击点';
-  renderSceneMeta();
   ensureSceneForCurrent();
+  canvas.hidden = !sceneInSync;
+  $('map-off').hidden = sceneInSync || !sceneAvailable;
+  $('map-note').hidden = !sceneInSync;
+  $('flow-hint').hidden = mode !== 'command' || !sceneInSync;
+  $('map-title').textContent = mode === 'race' ? '单局固定演示 · 仅展示机制' : found ? '行动结束' : mode === 'xray' ? '模型热区 · 暖色代表较高估计值' :
+    session.sighting ? `最后目击点 · ${session.sighting}` :
+    session.hasRealClue ? '补充最后目击点（可选）' : '先标记最后目击点 · 当前为预设示例';
+  $('map-title').hidden = !!found;
+  $('map-title').toggleAttribute('disabled', mode !== 'command');
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.pin-btn, #camera-toggle')) btn.disabled = !sceneInSync || !!found;
+  document.querySelector<HTMLButtonElement>('[data-mode="race"]')!.disabled = dispatch.presetId === CUSTOM_ID;
+  renderFallbackPanel();
+  renderSceneMeta();
   if (sceneInSync) scene.setState(dispatch, animate);
 }
 
@@ -301,6 +423,11 @@ function selectPreset(id: string, restart = false): void {
 
 function ingest(text: string, quick = false, pin?: PinKind): void {
   if (dispatch.found) return toast('本次行动已结束');
+  if (pin === 'feed') {
+    input.value = text.split(' ')[0] + ' 投喂点';
+    input.focus();
+    return toast('已填入投喂点，请补充实际观察再发送，不会自动增加目击。');
+  }
   if (!text.trim()) return toast('请输入地点和线索');
   const before = dispatch.kernel.posterior.posteriorAlpha;
   const feedback = quick ? applyQuickClue(dispatch, text) : applyClueInput(dispatch, text.trim().replaceAll('听见叫声', '听到叫声'));
@@ -310,20 +437,25 @@ function ingest(text: string, quick = false, pin?: PinKind): void {
     return toast('未解析：请补充地点和看到的数量或听到的声音');
   }
   if (raceState !== 'idle') resetRace();
+  session.hasRealClue = true;
   const matched = new Set(feedback.counts.map(c => c.label));
   const target = dispatch.kernel.decision.all.find(score => matched.has(score.siteId));
   if (target) {
     const { x, y } = target;
-    if (pin === 'sight') session.sighting = getLandmarkOrFallback(y, x, target.terrain).title;
-    scene.spawnRipple(x, y, pin === 'meow' ? 0x7ff0e2 : 0xffb07a, 5.2, 1.1);
+    if (pin === 'sight') session.sighting = `${siteTitle(dispatch.kernel,x,y)} · ${gridLabel(x,y)}`;
+    if (sceneInSync) scene.spawnRipple(x, y, pin === 'meow' ? 0x7ff0e2 : 0xffb07a, 5.2, 1.1);
   }
-  recordChange(before, `第 ${dispatch.round} 轮线索`);
+  recordChange(before, feedback.environment ? '环境偏好（非目击）' : `第 ${dispatch.round} 轮线索`);
+  audio.pinDrop();
   refresh();
+  if (feedback.environment) return toast(`${feedback.text} · 未新增目击${dispatch.locked ? '，在途不变' : ''}`);
+  if (dispatch.locked) return toast('已收到线索，在途任务不变，下一次分配时生效');
   toast(pin === 'sight' ? `已标记最后目击点 · ${session.sighting}`
     : feedback.totalAssigned >= 1000 ? `观测数量较大（${feedback.totalAssigned} 只），已按输入受理并更新分兵`
     : '已收到线索，分兵任务已更新');
 }
 function dropPin(kind: PinKind, x: number, y: number): void {
+  if (!sceneInSync || dispatch.mode === 'race') return;
   setPin(null);
   ingest(`cell_${x}_${y} ${pinTexts[kind]}`, false, kind);
 }
@@ -334,21 +466,32 @@ function clearTask(slot: number): void {
   const before = dispatch.kernel.posterior.posteriorAlpha;
   markTaskEmpty(dispatch, slot);
   recordChange(before, `${slot}号位空搜`);
-  scene.spawnRipple(card.col, card.row, 0x9ee7ea, 4);
+  if (sceneInSync) scene.spawnRipple(card.col, card.row, 0x9ee7ea, 4);
+  audio.flip();
   refresh();
-  toast(`${card.landmarkTitle} 已清查，任务已更新`);
+  const next = dispatch.cards.find(c => c.slotIndex === slot);
+  const element = $('task-list').querySelector<HTMLElement>(`[data-slot="${slot}"]`);
+  element?.classList.add('changed');
+  element?.scrollIntoView({ block: 'nearest' });
+  toast(`${slot}号位 · ${next ? `${taskRoute(next)}（${taskCode(next)}）` : `${taskLocation(card)} 未见，暂无新任务`}。空搜暂降优先级，可复查。`);
 }
 function foundTask(slot: number): void {
   markCatFound(dispatch, slot);
   const { col, row } = dispatch.found!;
-  scene.triggerFoundRipple(col, row);
+  audio.found();
+  if (sceneInSync) scene.triggerFoundRipple(col, row);
   refresh();
 }
 async function copyDispatch(): Promise<void> {
-  const { round, found } = dispatch;
+  const current = dispatch;
+  const { version, found } = current;
   try {
-    await navigator.clipboard.writeText(buildWeChatDispatchText(dispatch));
-    if (!signal.aborted) toast(`已复制${found ? '收队通知' : `第 ${round} 轮分兵指令`}，可直接粘贴到微信群。`);
+    await navigator.clipboard.writeText(buildWeChatDispatchText(current));
+    if (signal.aborted) return;
+    if (current !== dispatch || version !== current.version) return toast('分兵已变化，请重新复制最新指令');
+    current.locked = true;
+    audio.confirm();
+    toast(`已复制 v${version} ${found ? '收队通知' : '分兵指令，未反馈号位保持原任务'}`);
   } catch {
     if (!signal.aborted) toast('复制失败，请允许浏览器访问剪贴板后重试');
   }
@@ -396,7 +539,7 @@ function tick(now: number): void {
       return `${team === 'bayes' ? 'PawBayes' : '盲搜队'} ${time === null ? `${plan.horizonMin} 分钟超时未找到` : `${time.toFixed(1)} 分钟找到`}`;
     };
     $('score-title').textContent = plan.winner === 'none' ? '双方均超时未找到' : `${plan.winner === 'bayes' ? 'PawBayes' : '盲搜队'} 先找到橘猫`;
-    $('score-sub').textContent = `${result('bayes')}\n${result('blind')}`;
+    $('score-sub').textContent = `单局固定演示 · 仅展示机制，不是平均耗时，不代表真实找回速度或平均表现\n${result('bayes')}\n${result('blind')}`;
     $('scorecard').hidden = false;
     $('race-main-btn').textContent = '再来一局';
   }
@@ -487,7 +630,7 @@ async function importCustomText(text: string): Promise<void> {
     customParsed = parsed;
     resetRace();
     setPin(null);
-    session = { dispatch: nextDispatch, changes: [], sighting: '' };
+    session = { dispatch: nextDispatch, changes: [], sighting: '', hasRealClue: false };
     sessions.set(CUSTOM_ID, session);
     dispatch = setWorkbenchMode(session.dispatch, previousMode);
     refresh();
@@ -560,6 +703,17 @@ $('nlp-form').addEventListener('submit', event => {
 }, { signal });
 
 const actions: Record<string, () => void> = {
+  'map-title': () => setPin('sight'),
+  'sound-toggle': () => {
+    audio.setEnabled(!audio.enabled);
+    $('sound-toggle').setAttribute('aria-pressed', String(audio.enabled));
+    audio.confirm();
+  },
+  'music-toggle': () => {
+    const on = $('music-toggle').getAttribute('aria-pressed') !== 'true';
+    audio.music(on);
+    $('music-toggle').setAttribute('aria-pressed', String(on));
+  },
   'drawer-toggle': () => collapse(!$('drawer').hidden),
   'xray-close': () => setXray(false),
   'camera-toggle': () => setFollow(!follow),
@@ -577,13 +731,17 @@ $('app').addEventListener('click', event => {
   const button = (event.target as HTMLElement).closest('button');
   if (!button) return;
   const { mode, presetId, count, clue, empty, found } = button.dataset;
-  if (mode) changeMode(mode as WorkbenchMode);
+  if (mode) { audio.confirm(); changeMode(mode as WorkbenchMode); }
   else if (presetId) selectPreset(presetId);
   else if (count) {
     setVolunteerCount(dispatch, Number(count));
     refresh();
+  } else if (clue === 'dorm_shadow' || clue === 'shrub_meow') {
+    input.value = QUICK_CLUE_CAPSULES.find(c => c.id === clue)!.text;
+    input.focus();
+    toast('请核对实际地点和线索，确认后再发送');
   } else if (clue) ingest(clue, true);
-  else if (empty) clearTask(Number(empty));
+  else if (empty && event.detail < 2) clearTask(Number(empty));
   else if (found) foundTask(Number(found));
   else actions[button.id]?.();
 }, { signal });
@@ -629,10 +787,12 @@ function disposeApp(): void {
   resizeRaf = 0;
   cancelAnimationFrame(raceRaf);
   clearTimeout(toastTimer);
+  audio.dispose();
   tour.destroy();
   delete window.__pawBayes;
   scene.dispose();
 }
+document.addEventListener('visibilitychange', () => audio.visibility(), { signal });
 window.addEventListener('pagehide', event => { if (!event.persisted) disposeApp(); }, { signal });
 import.meta.hot?.dispose(disposeApp);
 refresh(false);
@@ -656,6 +816,9 @@ function getSnapshot() {
       ratio: racePlan.blind.foundTime !== null && racePlan.bayes.foundTime !== null ? racePlan.ratio : null,
     },
     modes: { radar: mode === 'xray', xray: mode === 'xray', follow }, sceneStats: scene.getDebugStats(),
+    sceneAvailable, sceneFallbackReason, hasRealClue: session.hasRealClue,
+    clueState: session.hasRealClue ? 'live' : 'example',
+    compatNotice: $('compat-notice').textContent ?? '',
   };
 }
 const debug = {
